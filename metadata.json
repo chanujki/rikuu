@@ -1,0 +1,8 @@
+{
+  "name": "Rikuu — Next Gen Messenger",
+  "description": "Rikuu — Next-gen Instant Messenger with 6-digit Chat ID",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ]
+}

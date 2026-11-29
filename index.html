@@ -1,0 +1,766 @@
+<!doctype html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1877f2">
+<meta name="description" content="Rikuu — মোবাইল ফেসবুক ও মেসেঞ্জার একসাথে">
+<meta property="og:title" content="Rikuu — Social & Messenger">
+<meta property="og:description" content="Rikuu — মোবাইল ফেসবুক ও মেসেঞ্জার একসাথে">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.json">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Bengali:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+<title>Rikuu — Mobile Social &amp; Messenger</title>
+</head>
+<body data-theme="classic">
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<div class="phone-frame">
+
+  <!-- ============ MOBILE AUTHENTICATION (ENGLISH) ============ -->
+  <section id="auth" class="auth">
+    <div class="auth-card">
+      <div class="mobile-auth-header">
+        <div class="brand-mark">R</div>
+        <div>
+          <h1 class="brand-wordmark">Rikuu</h1>
+          <p class="auth-subtitle">Social &amp; Messenger with Phone or Gmail</p>
+        </div>
+      </div>
+
+      <div class="seg-nav" role="tablist">
+        <button id="tabLogin" type="button" class="active" role="tab" aria-selected="true">Log In</button>
+        <button id="tabSign" type="button" class="active-off" role="tab" aria-selected="false">Create Account</button>
+      </div>
+
+      <form id="loginBox" novalidate>
+        <label class="field">
+          <span>Phone Number, Gmail or 6-Digit ID</span>
+          <input id="lIdentifier" type="text" autocomplete="username" placeholder="01711223344 or name@gmail.com">
+        </label>
+        <label class="field">
+          <span>Password / PIN</span>
+          <div class="pw-wrap">
+            <input id="lPin" type="password" autocomplete="current-password" placeholder="Enter password">
+            <button type="button" class="pw-toggle" data-target="lPin" aria-label="Show password">👁️</button>
+          </div>
+        </label>
+        <div id="lErr" class="err" hidden></div>
+        <button id="loginBtn" type="submit" class="primary full-btn">Log In</button>
+      </form>
+
+      <form id="signBox" hidden novalidate>
+        <label class="field">
+          <span>Full Name</span>
+          <input id="sName" maxlength="36" autocomplete="name" placeholder="e.g. Rakibul Hasan">
+        </label>
+        <div class="contact-mode-row" role="group" aria-label="Contact Method">
+          <button type="button" id="modePhone" class="mode-btn active">Phone Number</button>
+          <button type="button" id="modeEmail" class="mode-btn">Gmail / Email</button>
+        </div>
+        <label class="field">
+          <span id="sContactLabel">Phone Number</span>
+          <input id="sContact" type="tel" inputmode="tel" autocomplete="tel" placeholder="e.g. 01712345678">
+        </label>
+        <label class="field">
+          <span>Password / PIN (min 4 characters)</span>
+          <div class="pw-wrap">
+            <input id="sPin" type="password" maxlength="32" autocomplete="new-password" placeholder="••••••">
+            <button type="button" class="pw-toggle" data-target="sPin" aria-label="Show password">👁️</button>
+          </div>
+        </label>
+        <div id="sErr" class="err" hidden></div>
+        <button id="signBtn" type="submit" class="primary full-btn">Create Account</button>
+      </form>
+
+      <div id="savedAccountsBox" class="saved-accounts" hidden>
+        <div class="saved-title">Quick Login</div>
+        <div id="savedAccountsList" class="saved-list"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ MAIN MOBILE APP SHELL ============ -->
+  <div id="app" class="app-shell" hidden>
+
+    <!-- COMPACT TOP BAR (48px) -->
+    <header id="mainTopbar" class="topbar">
+      <button type="button" id="brandHomeBtn" class="brand-btn" aria-label="হোম ফিড">
+        <span class="brand-mark sm">R</span>
+        <span class="brand-wordmark">Rikuu</span>
+      </button>
+
+      <div class="topbar-right">
+        <button type="button" id="mobileSearchToggle" class="icon-btn" aria-label="খুঁজুন">
+          <svg viewBox="0 0 24 24" class="icon"><path d="M9.5 3a6.5 6.5 0 0 1 5.25 10.35l4.7 4.7-1.42 1.42-4.7-4.7A6.5 6.5 0 1 1 9.5 3m0 2a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9z"/></svg>
+        </button>
+        <button type="button" id="themeCycleBtn" class="icon-btn" aria-label="থিম পরিবর্তন">
+          <svg viewBox="0 0 24 24" class="icon"><path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/></svg>
+        </button>
+        <button type="button" id="topProfileBtn" class="top-profile-btn" aria-label="প্রোফাইল">
+          <span id="topAvatar"></span>
+        </button>
+        <button type="button" id="settingsMenuBtn" class="icon-btn" aria-label="সেটিংস ও মেনু" title="সেটিংস ও মেনু">
+          <svg viewBox="0 0 24 24" class="icon"><path d="M3 6h18v2H3V6zm0 5h18v2H3v-2zm0 5h18v2H3v-2z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- EXPANDABLE SEARCH BAR -->
+    <div id="mobileSearchBar" class="mobile-search-bar" hidden>
+      <div class="mobile-search-input-row">
+        <svg viewBox="0 0 24 24" class="icon-sm"><path d="M9.5 3a6.5 6.5 0 0 1 5.25 10.35l4.7 4.7-1.42 1.42-4.7-4.7A6.5 6.5 0 1 1 9.5 3m0 2a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9z"/></svg>
+        <input id="globalSearch" type="search" placeholder="বন্ধু, নম্বর, জিমেইল বা পোস্ট খুঁজুন…">
+        <button type="button" id="mobileSearchClose" class="icon-btn sm-close" aria-label="বন্ধ করুন">✕</button>
+      </div>
+      <div id="globalSearchPanel" class="search-results-list" hidden></div>
+    </div>
+
+    <!-- WORKSPACE -->
+    <div class="workspace">
+
+      <!-- VIEW 1: FACEBOOK MOBILE FEED -->
+      <section id="viewFeed" class="view-pane fb-feed-pane">
+        <!-- Quick Post Bar (Facebook Mobile Style) -->
+        <div class="fb-composer-strip">
+          <div class="fb-composer-row">
+            <div id="composerAvatar" class="clickable-avatar"></div>
+            <button type="button" id="openComposerBtn" class="fb-fake-input">আপনার মনে কী চলছে?</button>
+            <button type="button" id="quickPhotoPostBtn" class="icon-btn" title="ছবি পোস্ট" aria-label="ছবি পোস্ট">
+              <svg viewBox="0 0 24 24" class="icon" style="color:#16a34a"><path d="M19 5v14H5V5h14m0-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm-4.86 8.86l-3 3.87L9 13.14 6 17h12l-3.86-5.14z"/></svg>
+            </button>
+          </div>
+          <input id="postPhotoInput" type="file" accept="image/*" hidden>
+        </div>
+
+        <!-- Stories Row -->
+        <div class="fb-stories-strip">
+          <div id="feedStories" class="stories-row"></div>
+        </div>
+
+        <!-- Compact Filter Strip -->
+        <div class="fb-filter-strip" role="tablist">
+          <button type="button" class="filter-tab active" data-filter="all">সব</button>
+          <button type="button" class="filter-tab" data-filter="friends">বন্ধু</button>
+          <button type="button" class="filter-tab" data-filter="photos">ছবি</button>
+          <button type="button" class="filter-tab" data-filter="saved">সেভড</button>
+        </div>
+
+        <!-- Feed Stream -->
+        <div id="postsList" class="fb-posts-stream"></div>
+      </section>
+
+      <!-- VIEW 2: FRIENDS -->
+      <section id="viewFriends" class="view-pane mobile-pad" hidden>
+        <div class="mobile-section-head">
+          <h2>বন্ধুরা</h2>
+          <input id="friendSearchInput" class="mobile-inline-search" type="search" placeholder="নাম, নম্বর, জিমেইল বা আইডি…">
+        </div>
+
+        <div id="friendRequestsSection" class="panel-block" hidden>
+          <div class="block-head">
+            <h3>ফ্রেন্ড রিকোয়েস্ট <span id="reqCountText" class="muted-count"></span></h3>
+          </div>
+          <div id="friendRequestsGrid" class="people-list"></div>
+        </div>
+
+        <div class="panel-block">
+          <div class="block-head">
+            <h3>যাদের আপনি চিনতে পারেন</h3>
+          </div>
+          <div id="peopleDiscoverGrid" class="people-list"></div>
+        </div>
+
+        <div class="panel-block">
+          <div class="block-head">
+            <h3>আপনার সব বন্ধু <span id="friendsCountText" class="muted-count"></span></h3>
+          </div>
+          <div id="allFriendsGrid" class="people-list"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: MESSENGER + NOTES -->
+      <section id="viewMessenger" class="view-pane messenger-mobile" hidden>
+        <div id="msgSidebarPane" class="msg-sidebar">
+          <div class="msg-side-head">
+            <h2>মেসেঞ্জার</h2>
+            <button type="button" id="newChatFriendBtn" class="secondary-btn sm-btn">+ নতুন চ্যাট</button>
+          </div>
+
+          <!-- Messenger Notes + Active Strip (Surprise Gift!) -->
+          <div id="storyStrip" class="notes-strip"></div>
+
+          <div class="search-box">
+            <svg viewBox="0 0 24 24" class="icon-sm"><path d="M9.5 3a6.5 6.5 0 0 1 5.25 10.35l4.7 4.7-1.42 1.42-4.7-4.7A6.5 6.5 0 1 1 9.5 3m0 2a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9z"/></svg>
+            <input id="search" type="search" placeholder="চ্যাটে খুঁজুন…" maxlength="40">
+          </div>
+          <div id="searchResults" class="chat-search-results"></div>
+
+          <div id="recent" class="chat-list"></div>
+        </div>
+
+        <!-- Full-Screen Mobile Chat Room -->
+        <div id="convo" class="chat-active" data-chat-theme="default" hidden>
+          <header class="chat-topbar">
+            <button type="button" id="back" class="icon-btn" aria-label="ফিরে যান">
+              <svg class="icon" viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg>
+            </button>
+            <div id="headAvatar" class="clickable-avatar"></div>
+            <div class="chat-user-detail">
+              <b id="headName"></b>
+              <span id="headStatus"></span>
+            </div>
+            <div class="chat-top-actions">
+              <button type="button" id="chatThemeBtn" class="icon-btn" title="চ্যাট থিম">🎨</button>
+              <button type="button" id="audioBtn" class="icon-btn" title="অডিও কল">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z"/></svg>
+              </button>
+              <button type="button" id="videoBtn" class="icon-btn" title="ভিডিও কল">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M17 10.5V7a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3.5l4 4v-11l-4 4z"/></svg>
+              </button>
+            </div>
+          </header>
+
+          <div id="chatThemeDrawer" class="chat-theme-drawer" hidden></div>
+          <div id="pinnedMsgBar" class="pinned-msg-bar" hidden>
+            <div id="pinnedMsgJump" class="pinned-msg-content">
+              <span>📌 পিনড মেসেজ</span>
+              <b id="pinnedMsgText"></b>
+            </div>
+            <button type="button" id="unpinMsgBtn" class="icon-btn sm-close" aria-label="আনপিন">✕</button>
+          </div>
+          <div id="messages" class="msg-container"></div>
+
+          <div id="typing" class="typing-bar" hidden>
+            <div class="typing-dots"><span></span><span></span><span></span></div>
+            <em>টাইপ করছেন…</em>
+          </div>
+
+          <div id="replyBar" class="reply-preview-bar" hidden>
+            <div class="reply-preview-text">
+              <strong id="replyName"></strong>
+              <span id="replyText"></span>
+            </div>
+            <button type="button" id="replyClose" class="icon-btn sm-close" aria-label="বাতিল">✕</button>
+          </div>
+
+          <div id="emojiPanel" class="emoji-drawer" hidden></div>
+
+          <div id="recBar" class="voice-rec-pill" hidden>
+            <span class="rec-dot"></span>
+            <span>রেকর্ডিং চলছে…</span>
+            <span id="recTime">00:00</span>
+            <button type="button" id="recCancel" class="rec-cancel-btn">বাতিল</button>
+          </div>
+
+          <div class="composer-area">
+            <div class="composer-row">
+              <button type="button" id="attach" class="icon-btn" title="ছবি">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M19 5v14H5V5h14m0-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm-4.86 8.86l-3 3.87L9 13.14 6 17h12l-3.86-5.14z"/></svg>
+              </button>
+              <input id="imgInput" type="file" accept="image/*" hidden>
+              <button type="button" id="emojiBtn" class="icon-btn" title="ইমোজি">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm0 18a8 8 0 1 1 8-8 8 8 0 0 1-8 8zm3.5-9a1.5 1.5 0 1 0-1.5-1.5 1.5 1.5 0 0 0 1.5 1.5zm-7 0A1.5 1.5 0 1 0 7 9.5 1.5 1.5 0 0 0 8.5 11zm3.5 6.5a5.5 5.5 0 0 0 4.88-3h-9.76A5.5 5.5 0 0 0 12 17.5z"/></svg>
+              </button>
+              <textarea id="msg" class="composer-input" rows="1" placeholder="মেসেজ লিখুন…"></textarea>
+              <button type="button" id="micBtn" class="icon-btn" title="ভয়েস নোট">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11z"/></svg>
+              </button>
+              <button type="button" id="send" class="send-btn" title="পাঠান">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: NOTIFICATIONS -->
+      <section id="viewNotifications" class="view-pane mobile-pad" hidden>
+        <div class="notif-head-row">
+          <h2>নোটিফিকেশন</h2>
+          <button type="button" id="markAllReadBtn" class="secondary-btn sm-btn">সব পড়া হয়েছে</button>
+        </div>
+        <div id="notificationsList" class="notif-list"></div>
+      </section>
+
+      <!-- VIEW 5: FACEBOOK-STYLE PROFILE (CLEAN, NO THEME STUDIO CLUTTER) -->
+      <section id="viewProfile" class="view-pane fb-profile-pane" hidden>
+        <div class="fb-profile-top">
+          <div class="cover-wrap">
+            <img id="myCoverImg" src="/src/assets/images/dhaka_skyline_cover_1795959141027.jpg" alt="কভার ফটো" referrerpolicy="no-referrer" decoding="async">
+            <button type="button" id="changeCoverBtn" class="cover-edit-btn">📷</button>
+            <input id="coverPhotoInput" type="file" accept="image/*" hidden>
+          </div>
+          <div class="fb-profile-info">
+            <div class="fb-profile-avatar-wrap">
+              <div id="myProfileAvatar"></div>
+              <button type="button" id="changeAvatarBtn" class="avatar-edit-btn" title="ছবি পরিবর্তন">📷</button>
+              <input id="pmPhotoInput" type="file" accept="image/*" hidden>
+            </div>
+            <h2 id="myProfileName" class="fb-prof-name"></h2>
+            <p id="myProfileBio" class="fb-prof-bio"></p>
+            <div class="fb-prof-actions">
+              <button type="button" id="profAddStoryBtn" class="primary" style="flex:1">+ স্টোরি যোগ</button>
+              <button type="button" id="editProfileOpenBtn" class="secondary-btn" style="flex:1">✏️ প্রোফাইল এডিট</button>
+              <button type="button" id="logoutBtn" class="danger-outline-btn" title="লগআউট">লগআউট</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="fb-section-block">
+          <div class="fb-block-title-row">
+            <h3>পরিচিতি</h3>
+            <button type="button" id="copyMyIdBtn" class="text-link">আইডি কপি</button>
+          </div>
+          <div id="myProfileDetails" class="fb-details-list"></div>
+        </div>
+
+        <div class="fb-section-block">
+          <div class="fb-block-title-row">
+            <h3>বন্ধুরা <span id="profFriendCount" class="muted-count"></span></h3>
+            <button type="button" id="profSeeAllFriends" class="text-link">সব দেখুন</button>
+          </div>
+          <div id="profFriendsPreview" class="fb-friends-mini-grid"></div>
+        </div>
+
+        <div class="fb-section-block" style="padding:12px 14px 4px;">
+          <h3 style="margin:0;">পোস্টসমূহ</h3>
+        </div>
+        <div id="myTimelinePosts" class="fb-posts-stream"></div>
+      </section>
+
+      <!-- VIEW 6: FULL FACEBOOK-STYLE OTHER USER PROFILE -->
+      <section id="viewUserProfile" class="view-pane fb-profile-pane" hidden>
+        <div class="up-sticky-bar">
+          <button type="button" id="upBackBtn" class="icon-btn" aria-label="ফিরে যান">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg>
+          </button>
+          <span id="upHeaderName" class="up-header-title">প্রোফাইল</span>
+          <button type="button" id="upHeaderMsgBtn" class="icon-btn" aria-label="মেসেজ দিন" title="মেসেজ">
+            <svg viewBox="0 0 24 24" class="icon"><path d="M12 2C6.48 2 2 6.14 2 11.25c0 2.92 1.44 5.51 3.69 7.21V22l3.38-1.86c.91.25 1.88.39 2.93.39 5.52 0 10-4.14 10-9.25S17.52 2 12 2zm1 12.45-2.55-2.72-4.97 2.72 5.47-5.8 2.61 2.72 4.91-2.72-5.47 5.8z"/></svg>
+          </button>
+        </div>
+
+        <div class="fb-profile-top">
+          <div class="cover-wrap">
+            <img id="upCoverImg" src="/src/assets/images/dhaka_skyline_cover_1795959141027.jpg" alt="কভার ফটো" referrerpolicy="no-referrer" decoding="async">
+          </div>
+          <div class="fb-profile-info">
+            <div class="fb-profile-avatar-wrap">
+              <div id="upAvatar"></div>
+            </div>
+            <h2 id="upName" class="fb-prof-name"></h2>
+            <p id="upBio" class="fb-prof-bio"></p>
+            <div id="upActionRow" class="fb-prof-actions"></div>
+            <div id="upAdminBar" class="up-admin-bar" hidden></div>
+          </div>
+        </div>
+
+        <div class="fb-section-block">
+          <div class="fb-block-title-row">
+            <h3>পরিচিতি</h3>
+          </div>
+          <div id="upDetails" class="fb-details-list"></div>
+        </div>
+
+        <div class="fb-section-block">
+          <div class="fb-block-title-row">
+            <h3>বন্ধুরা <span id="upFriendCount" class="muted-count"></span></h3>
+          </div>
+          <div id="upFriendsPreview" class="fb-friends-mini-grid"></div>
+        </div>
+
+        <div class="fb-section-block" style="padding:12px 14px 4px;">
+          <h3 style="margin:0;">পোস্টসমূহ</h3>
+        </div>
+        <div id="upTimelinePosts" class="fb-posts-stream"></div>
+      </section>
+
+    </div>
+
+    <!-- MOBILE BOTTOM TAB BAR (54px) -->
+    <nav id="mobileBottomNav" class="mobile-bottom-nav" aria-label="মোবাইল নেভিগেশন">
+      <button type="button" class="m-nav-btn active" data-view="feed">
+        <svg viewBox="0 0 24 24" class="icon"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
+        <span>ফিড</span>
+      </button>
+      <button type="button" class="m-nav-btn" data-view="friends">
+        <svg viewBox="0 0 24 24" class="icon"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
+        <span>বন্ধু</span>
+        <span id="reqBadgeMob" class="nav-badge" hidden>0</span>
+      </button>
+      <button type="button" class="m-nav-btn" data-view="messenger">
+        <svg viewBox="0 0 24 24" class="icon"><path d="M12 2C6.48 2 2 6.14 2 11.25c0 2.92 1.44 5.51 3.69 7.21V22l3.38-1.86c.91.25 1.88.39 2.93.39 5.52 0 10-4.14 10-9.25S17.52 2 12 2zm1 12.45-2.55-2.72-4.97 2.72 5.47-5.8 2.61 2.72 4.91-2.72-5.47 5.8z"/></svg>
+        <span>মেসেজ</span>
+        <span id="msgBadgeMob" class="nav-badge" hidden>0</span>
+      </button>
+      <button type="button" class="m-nav-btn" data-view="notifications">
+        <svg viewBox="0 0 24 24" class="icon"><path d="M12 22c1.1 0 2-.9 2-2h-4a2 2 0 0 0 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/></svg>
+        <span>অ্যালার্ট</span>
+        <span id="notifBadgeMob" class="nav-badge" hidden>0</span>
+      </button>
+      <button type="button" class="m-nav-btn" data-view="profile">
+        <svg viewBox="0 0 24 24" class="icon"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
+        <span>প্রোফাইল</span>
+      </button>
+    </nav>
+
+  </div>
+
+</div>
+
+<!-- ============ CREATE POST SHEET (WITH COLORED STATUS BACKGROUNDS!) ============ -->
+<div id="createPostModal" class="sheet-backdrop" hidden>
+  <div class="sheet-card">
+    <div class="sheet-handle"></div>
+    <div class="modal-head">
+      <h3>পোস্ট তৈরি করুন</h3>
+      <button type="button" id="cpClose" class="icon-btn" aria-label="বন্ধ করুন">✕</button>
+    </div>
+    <div class="cp-author-bar">
+      <div id="cpAvatar"></div>
+      <div>
+        <b id="cpName"></b>
+        <select id="postPrivacy" class="cp-privacy" aria-label="প্রাইভেসি">
+          <option value="public">🌐 সবার জন্য</option>
+          <option value="friends">👥 শুধু বন্ধু</option>
+          <option value="onlyme">🔒 শুধু আমি</option>
+        </select>
+      </div>
+    </div>
+    <div id="cpCanvasBox" class="cp-canvas-box">
+      <textarea id="postText" rows="4" placeholder="আপনার মনে কী চলছে?"></textarea>
+    </div>
+    <div id="postBgSwatches" class="post-bg-swatches"></div>
+    <div id="postImgPreviewWrap" class="post-img-preview" hidden>
+      <img id="postImgPreview" src="" alt="পোস্টের ছবি">
+      <button type="button" id="postImgRemove" class="remove-media-btn" aria-label="ছবি সরান">✕</button>
+    </div>
+    <div id="postExtrasBar" class="post-extras-bar" hidden>
+      <span id="postFeelingDisplay"></span>
+    </div>
+    <div id="feelingPicker" class="feeling-picker" hidden></div>
+    <div id="pollBuilderBox" class="poll-builder-box" hidden>
+      <div class="poll-builder-head">
+        <span>📊 পোল অপশন (২–৪টি)</span>
+        <button type="button" id="pollClearBtn" class="text-link">সরান</button>
+      </div>
+      <input id="pollOpt1" type="text" maxlength="50" placeholder="অপশন ১ (যেমন: হ্যাঁ)">
+      <input id="pollOpt2" type="text" maxlength="50" placeholder="অপশন ২ (যেমন: না)">
+      <input id="pollOpt3" type="text" maxlength="50" placeholder="অপশন ৩ (ঐচ্ছিক)">
+      <input id="pollOpt4" type="text" maxlength="50" placeholder="অপশন ৪ (ঐচ্ছিক)">
+    </div>
+    <div class="cp-footer-bar">
+      <button type="button" id="postPhotoBtn" class="tool-btn">📷 ছবি</button>
+      <button type="button" id="postFeelingBtn" class="tool-btn">😊 অনুভূতি</button>
+      <button type="button" id="postPollBtn" class="tool-btn">📊 পোল</button>
+      <button type="button" id="publishPostBtn" class="primary" style="margin-left:auto;">পোস্ট করুন</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ COMMENTS BOTTOM SHEET (KEEPS FEED COMPACT!) ============ -->
+<div id="commentsModal" class="sheet-backdrop" hidden>
+  <div class="sheet-card comments-sheet">
+    <div class="sheet-handle"></div>
+    <div class="modal-head">
+      <h3>কমেন্টসমূহ</h3>
+      <button type="button" id="cmClose" class="icon-btn" aria-label="বন্ধ করুন">✕</button>
+    </div>
+    <div id="cmList" class="cm-list"></div>
+    <form id="cmForm" class="comment-input-row">
+      <div id="cmMyAvatar"></div>
+      <input id="cmInput" type="text" placeholder="একটি কমেন্ট লিখুন…" maxlength="280">
+      <button type="submit" class="primary sm-btn">পাঠান</button>
+    </form>
+  </div>
+</div>
+
+<!-- ============ MESSENGER NOTE SHEET (SURPRISE GIFT!) ============ -->
+<div id="noteModal" class="sheet-backdrop" hidden>
+  <div class="sheet-card">
+    <div class="sheet-handle"></div>
+    <div class="modal-head">
+      <h3>মেসেঞ্জার নোট শেয়ার করুন</h3>
+      <button type="button" id="nmClose" class="icon-btn" aria-label="বন্ধ করুন">✕</button>
+    </div>
+    <p class="muted-sub" style="margin-bottom:12px;">২৪ ঘণ্টার জন্য আপনার ছোট্ট অনুভূতি বা গানের স্ট্যাটাস বন্ধুদের চ্যাটের উপরে দেখাবে</p>
+    <div id="nmBubblePreview" class="note-preview-bubble">কী ভাবছেন এখন?</div>
+    <label class="field">
+      <span>আপনার নোট (সর্বোচ্চ ৫০ অক্ষর)</span>
+      <input id="nmInput" maxlength="50" placeholder="যেমন: ☕ কফি খাচ্ছি / 🎧 গান শুনছি…">
+    </label>
+    <div id="nmPresets" class="feeling-picker" style="border:none;padding:0;margin:0 0 14px;"></div>
+    <div style="display:flex;gap:8px;">
+      <button type="button" id="nmDeleteBtn" class="danger-outline-btn" hidden>মুছুন</button>
+      <button type="button" id="nmSaveBtn" class="primary full-btn">শেয়ার করুন</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ LIGHTBOX ============ -->
+<div id="lightbox" class="lightbox" hidden>
+  <button type="button" id="lbClose" class="icon-btn lightbox-close" aria-label="বন্ধ করুন">✕</button>
+  <img id="lbImg" src="" alt="ছবির প্রিভিউ" referrerpolicy="no-referrer">
+</div>
+
+<!-- ============ EDIT PROFILE SHEET ============ -->
+<div id="profileModal" class="sheet-backdrop" hidden>
+  <div class="sheet-card">
+    <div class="sheet-handle"></div>
+    <div class="modal-head">
+      <h3>প্রোফাইল এডিট</h3>
+      <button type="button" id="pmClose" class="icon-btn" aria-label="বন্ধ করুন">✕</button>
+    </div>
+    <div id="pmAvatar" class="modal-avatar-center"></div>
+    <button type="button" id="pmPhotoBtn" class="secondary-btn center-btn">📷 প্রোফাইল ছবি পরিবর্তন</button>
+    <label class="field"><span>নাম</span><input id="pmName" maxlength="36"></label>
+    <label class="field"><span>বায়ো</span><input id="pmBio" maxlength="90" placeholder="আপনার সম্পর্কে লিখুন…"></label>
+    <label class="field"><span>শহর / ঠিকানা</span><input id="pmCity" maxlength="48" placeholder="যেমন: ঢাকা, বাংলাদেশ"></label>
+    <label class="field"><span>কাজ / পড়াশোনা</span><input id="pmWork" maxlength="56" placeholder="যেমন: সফটওয়্যার ডেভেলপার"></label>
+    <div class="id-copy-box">
+      <span id="pmId"></span>
+      <button type="button" id="pmCopy" class="secondary-btn sm-btn">কপি আইডি</button>
+    </div>
+    <div id="pmErr" class="err" hidden></div>
+    <button type="button" id="pmSave" class="primary full-btn">সংরক্ষণ করুন</button>
+  </div>
+</div>
+
+<!-- ============ RIGHT-SIDE FACEBOOK SETTINGS & ADMIN MENU ============ -->
+<div id="settingsDrawer" class="settings-drawer-backdrop" hidden>
+  <aside class="settings-drawer-panel" aria-label="সেটিংস ও মেনু">
+    <header class="settings-drawer-head">
+      <h3>মেনু ও সেটিংস</h3>
+      <button type="button" id="stCloseBtn" class="icon-btn" aria-label="বন্ধ করুন">✕</button>
+    </header>
+
+    <div class="settings-drawer-body">
+      <!-- User Shortcut -->
+      <button type="button" id="stProfileCard" class="st-profile-card">
+        <div id="stProfileAvatar"></div>
+        <div class="st-profile-meta">
+          <b id="stProfileName"></b>
+          <span id="stProfileSub">প্রোফাইল দেখুন</span>
+        </div>
+        <span class="st-chevron">›</span>
+      </button>
+
+      <!-- Admin Control Center (Only visible for exclusive Admin 01771306867) -->
+      <section id="adminPanelSection" class="st-card admin-st-card" hidden>
+        <div class="st-card-head" style="margin-bottom:8px;">
+          <h4>👑 অ্যাডমিন প্যানেল</h4>
+          <span class="admin-role-pill">Verified Admin</span>
+        </div>
+        <button type="button" id="toggleAdminMembersBtn" class="primary full-btn">👥 সকল মেম্বারদের বিস্তারিত দেখুন</button>
+        <div id="adminMembersBody" hidden style="margin-top:12px;">
+          <div id="adminStatsGrid" class="admin-stats-grid"></div>
+          <div class="admin-broadcast-row">
+            <input id="adminBroadcastInput" type="text" maxlength="140" placeholder="সকল ইউজারকে ঘোষণা পাঠান…">
+            <button type="button" id="adminBroadcastBtn" class="primary sm-btn">পাঠান</button>
+          </div>
+          <input id="adminUserSearch" class="mobile-inline-search" style="margin-bottom:8px;" type="search" placeholder="মেম্বার খুঁজুন (নাম, নম্বর, জিমেইল)…">
+          <div id="adminUsersList" class="admin-users-list"></div>
+        </div>
+      </section>
+
+      <!-- Shortcuts Grid (Facebook Menu Style) -->
+      <div class="st-shortcuts-grid">
+        <button type="button" class="st-shortcut-tile" data-st-action="saved">
+          <span>🔖</span>
+          <b id="stLblSaved">সেভড পোস্ট</b>
+        </button>
+        <button type="button" class="st-shortcut-tile" data-st-action="friends">
+          <span>👥</span>
+          <b id="stLblFriends">বন্ধুরা</b>
+        </button>
+        <button type="button" class="st-shortcut-tile" data-st-action="story">
+          <span>✨</span>
+          <b id="stLblStory">নতুন স্টোরি</b>
+        </button>
+        <button type="button" class="st-shortcut-tile" data-st-action="note">
+          <span>💭</span>
+          <b id="stLblNote">মেসেঞ্জার নোট</b>
+        </button>
+        <button type="button" class="st-shortcut-tile" data-st-action="theme">
+          <span>🎨</span>
+          <b id="stLblTheme">থিম বদলান</b>
+        </button>
+        <button type="button" class="st-shortcut-tile" data-st-action="notifications">
+          <span>🔔</span>
+          <b id="stLblNotif">নোটিফিকেশন</b>
+        </button>
+      </div>
+
+      <!-- Account, Language & Privacy Settings -->
+      <section class="st-card">
+        <div class="st-card-head">
+          <h4 id="stLblAccHead">⚙️ অ্যাকাউন্ট, ভাষা ও প্রাইভেসি</h4>
+        </div>
+        <div class="st-setting-row">
+          <div>
+            <b id="stLblLangTitle">ভাষা / Language</b>
+            <small id="stLblLangSub">অ্যাপের ভাষা পরিবর্তন করুন</small>
+          </div>
+          <select id="stLanguageSelect" class="cp-privacy">
+            <option value="bn">বাংলা</option>
+            <option value="en">English</option>
+          </select>
+        </div>
+        <div class="st-setting-row">
+          <div>
+            <b id="stLblActiveTitle">অ্যাক্টিভ স্ট্যাটাস</b>
+            <small id="stLblActiveSub">সবুজ ডট দিয়ে অনলাইন দেখান</small>
+          </div>
+          <input id="stOnlineToggle" type="checkbox" class="st-switch" checked>
+        </div>
+        <div class="st-setting-row">
+          <div>
+            <b id="stLblPrivTitle">ডিফল্ট পোস্ট প্রাইভেসি</b>
+            <small id="stLblPrivSub">নতুন পোস্ট কে দেখবে</small>
+          </div>
+          <select id="stDefaultPrivacy" class="cp-privacy">
+            <option value="public">🌐 পাবলিক</option>
+            <option value="friends">👥 বন্ধু</option>
+            <option value="onlyme">🔒 শুধু আমি</option>
+          </select>
+        </div>
+        <button type="button" id="stEditProfileBtn" class="secondary-btn full-btn" style="margin-top:8px;">✏️ প্রোফাইল তথ্য ও ছবি এডিট</button>
+      </section>
+
+      <!-- Security / Change PIN -->
+      <section class="st-card">
+        <div class="st-card-head">
+          <h4 id="stLblSecHead">🔐 পাসওয়ার্ড / পিন পরিবর্তন</h4>
+        </div>
+        <div class="st-pin-grid">
+          <input id="stOldPin" type="password" placeholder="বর্তমান পিন">
+          <input id="stNewPin" type="password" placeholder="নতুন পিন (কমপক্ষে ৪)">
+        </div>
+        <button type="button" id="stChangePinBtn" class="secondary-btn full-btn">পিন আপডেট করুন</button>
+      </section>
+
+      <button type="button" id="stLogoutBtn" class="danger-outline-btn full-btn">🚪 অ্যাকাউন্ট থেকে লগআউট</button>
+    </div>
+  </aside>
+</div>
+
+<!-- ============ EDIT POST SHEET ============ -->
+<div id="editPostModal" class="sheet-backdrop" hidden>
+  <div class="sheet-card">
+    <div class="sheet-handle"></div>
+    <div class="modal-head">
+      <h3 id="epHeadTitle">পোস্ট এডিট করুন</h3>
+      <button type="button" id="epClose" class="icon-btn" aria-label="বন্ধ করুন">✕</button>
+    </div>
+    <div class="cp-canvas-box">
+      <textarea id="epText" rows="4" placeholder="পোস্টের লেখা পরিবর্তন করুন…"></textarea>
+    </div>
+    <button type="button" id="epSaveBtn" class="primary full-btn">আপডেট করুন</button>
+  </div>
+</div>
+
+<!-- ============ CREATE STORY SHEET ============ -->
+<div id="storyModal" class="sheet-backdrop" hidden>
+  <div class="sheet-card">
+    <div class="sheet-handle"></div>
+    <div class="modal-head">
+      <h3>নতুন স্টোরি</h3>
+      <button type="button" id="smClose" class="icon-btn" aria-label="বন্ধ করুন">✕</button>
+    </div>
+    <div id="storyPreviewCanvas" class="story-create-preview">
+      <span id="storyPreviewText">আপনার স্টোরি এখানে দেখাবে…</span>
+      <img id="storyPreviewImg" src="" alt="" hidden>
+    </div>
+    <label class="field">
+      <span>টেক্সট / ক্যাপশন</span>
+      <input id="storyTextInput" maxlength="100" placeholder="আজকের মুহূর্ত লিখুন…">
+    </label>
+    <div class="story-bg-row" id="storyBgSwatches"></div>
+    <div class="story-modal-actions">
+      <button type="button" id="storyPhotoBtn" class="secondary-btn">📷 ছবি</button>
+      <input id="storyPhotoInput" type="file" accept="image/*" hidden>
+      <button type="button" id="publishStoryBtn" class="primary">স্টোরি শেয়ার</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ STORY VIEWER ============ -->
+<div id="storyViewerModal" class="lightbox story-viewer-backdrop" hidden>
+  <div class="story-viewer-box">
+    <div class="story-progress-track"><div id="storyProgressFill" class="story-progress-fill"></div></div>
+    <div class="story-viewer-head">
+      <div id="svAuthor" class="sv-author"></div>
+      <div style="display:flex;align-items:center;gap:4px;">
+        <button type="button" id="svDeleteBtn" class="icon-btn sv-close-btn" aria-label="স্টোরি মুছুন" title="স্টোরি মুছুন" hidden>🗑️</button>
+        <button type="button" id="svClose" class="icon-btn sv-close-btn" aria-label="বন্ধ করুন">✕</button>
+      </div>
+    </div>
+    <div id="svMediaArea" class="sv-media-area">
+      <button type="button" id="svPrevZone" class="sv-tap-zone left" aria-label="আগের স্টোরি"></button>
+      <button type="button" id="svNextZone" class="sv-tap-zone right" aria-label="পরের স্টোরি"></button>
+    </div>
+    <div class="sv-reply-row">
+      <input id="svReplyInput" type="text" placeholder="স্টোরিতে রিপ্লাই দিন…">
+      <button type="button" id="svReplySend" class="primary">পাঠান</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ SHARE SHEET ============ -->
+<div id="shareModal" class="sheet-backdrop" hidden>
+  <div class="sheet-card">
+    <div class="sheet-handle"></div>
+    <div class="modal-head">
+      <h3>পোস্ট শেয়ার</h3>
+      <button type="button" id="shClose" class="icon-btn" aria-label="বন্ধ করুন">✕</button>
+    </div>
+    <button type="button" id="shareToFeedBtn" class="primary full-btn" style="margin-bottom:14px;">🔁 আমার টাইমলাইনে শেয়ার করুন</button>
+    <div class="saved-title" style="margin-bottom:8px;">অথবা মেসেঞ্জারে পাঠান:</div>
+    <div id="shareFriendsList" class="share-friends-list"></div>
+  </div>
+</div>
+
+<!-- ============ CALL OVERLAY ============ -->
+<div id="call" class="call-hub" hidden>
+  <video id="remoteVideo" autoplay playsinline></video>
+  <video id="localVideo" autoplay playsinline muted></video>
+  <div class="call-hud-top">
+    <div id="callPeerAvatar" class="call-peer-avatar"></div>
+    <b id="callName" class="call-peer-name"></b>
+    <span id="callTitle" class="call-status-text"></span>
+    <div id="callTimer" class="call-timer">00:00</div>
+  </div>
+  <div class="call-actions-row">
+    <button type="button" id="toggleMic" class="call-ctrl" aria-label="মাইক">🎙️</button>
+    <button type="button" id="toggleCam" class="call-ctrl" aria-label="ক্যামেরা">📷</button>
+    <button type="button" id="flipCam" class="call-ctrl" aria-label="ফ্লিপ">🔄</button>
+    <button type="button" id="hangup" class="call-ctrl end" aria-label="কল কাটুন">📵</button>
+  </div>
+</div>
+
+<!-- ============ INCOMING CALL PROMPT ============ -->
+<div id="incoming" class="sheet-backdrop" hidden>
+  <div class="sheet-card" style="text-align:center;">
+    <div class="sheet-handle"></div>
+    <div id="incAvatar" class="modal-avatar-center"></div>
+    <b id="incomingTitle" style="font-size:1.2rem; display:block; margin-bottom:4px;"></b>
+    <span id="incomingText" class="muted-sub">ইনকামিং কল…</span>
+    <div class="incoming-actions">
+      <button type="button" id="decline" class="call-ctrl end" aria-label="বাতিল">✕</button>
+      <button type="button" id="accept" class="call-ctrl accept-btn" aria-label="রিসিভ">✓</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script src="/env-config.js"></script>
+<script src="app.js" defer></script>
+</body>
+</html>
