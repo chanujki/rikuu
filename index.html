@@ -212,6 +212,7 @@
             </div>
             <div class="chat-top-actions">
               <button type="button" id="chatThemeBtn" class="icon-btn" title="চ্যাট থিম">🎨</button>
+              <button type="button" id="clearChatBtn" class="icon-btn" title="চ্যাট মুছুন">🧹</button>
               <button type="button" id="audioBtn" class="icon-btn" title="অডিও কল">
                 <svg class="icon" viewBox="0 0 24 24"><path d="M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z"/></svg>
               </button>
@@ -277,8 +278,11 @@
       <!-- VIEW 4: NOTIFICATIONS -->
       <section id="viewNotifications" class="view-pane mobile-pad" hidden>
         <div class="notif-head-row">
-          <h2>নোটিফিকেশন</h2>
-          <button type="button" id="markAllReadBtn" class="secondary-btn sm-btn">সব পড়া হয়েছে</button>
+          <h2 id="notifViewTitle">নোটিফিকেশন</h2>
+          <div style="display:flex;gap:6px;">
+            <button type="button" id="markAllReadBtn" class="secondary-btn sm-btn">সব পড়া হয়েছে</button>
+            <button type="button" id="clearNotifsBtn" class="danger-outline-btn sm-btn">সব মুছুন</button>
+          </div>
         </div>
         <div id="notificationsList" class="notif-list"></div>
       </section>
@@ -828,7 +832,21 @@
   </div>
 </div>
 
+<!-- ============ CONFIRMATION MODAL (YES / NO) ============ -->
+<div id="confirmModal" class="confirm-backdrop" hidden>
+  <div class="confirm-card" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+    <div id="confirmIcon" class="confirm-icon">⚠️</div>
+    <h3 id="confirmTitle">আপনি কি নিশ্চিত?</h3>
+    <p id="confirmMessage"></p>
+    <div class="confirm-actions">
+      <button type="button" id="confirmNoBtn" class="secondary-btn">না</button>
+      <button type="button" id="confirmYesBtn" class="danger-btn">হ্যাঁ</button>
+    </div>
+  </div>
+</div>
+
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 <script src="/env-config.js"></script>
 <script src="app.js" defer></script>

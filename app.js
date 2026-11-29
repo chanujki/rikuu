@@ -237,13 +237,16 @@ function createMockDb() {
   return { ref: (path = "") => makeQuery(path, {}), _SV: SV_TOKEN };
 }
 
-let db, SV;
+let db, SV, auth = null;
 if (hasFirebaseConfig) {
   if (!firebase.apps || !firebase.apps.length) {
     firebase.initializeApp(firebaseConfig);
   }
   db = firebase.database();
   SV = firebase.database.ServerValue.TIMESTAMP;
+  if (typeof firebase.auth === "function") {
+    auth = firebase.auth();
+  }
 } else {
   const mockDb = createMockDb();
   db = mockDb;
@@ -381,6 +384,38 @@ function setErr(id, msg) {
   el.hidden = !msg;
 }
 
+function askConfirm(opts = {}) {
+  const modal = $("confirmModal");
+  if (!modal) return Promise.resolve(true);
+  $("confirmIcon").textContent = opts.icon || "⚠️";
+  $("confirmTitle").textContent = opts.title || t("আপনি কি নিশ্চিত?", "Are you sure?");
+  $("confirmMessage").textContent = opts.message || "";
+  const yesBtn = $("confirmYesBtn");
+  const noBtn = $("confirmNoBtn");
+  yesBtn.textContent = opts.yesText || t("হ্যাঁ, নিশ্চিত", "Yes, Confirm");
+  noBtn.textContent = opts.noText || t("না, বাতিল", "No, Cancel");
+  yesBtn.className = opts.danger === false ? "primary" : "danger-btn";
+  modal.hidden = false;
+
+  return new Promise(resolve => {
+    const cleanup = ans => {
+      modal.hidden = true;
+      yesBtn.onclick = null;
+      noBtn.onclick = null;
+      modal.onclick = null;
+      document.removeEventListener("keydown", onKey);
+      resolve(ans);
+    };
+    const onKey = e => {
+      if (e.key === "Escape") cleanup(false);
+    };
+    yesBtn.onclick = () => cleanup(true);
+    noBtn.onclick = () => cleanup(false);
+    modal.onclick = e => { if (e.target === modal) cleanup(false); };
+    document.addEventListener("keydown", onKey);
+  });
+}
+
 async function pinHash(p) {
   const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(p)));
   return [...new Uint8Array(h)].map(x => x.toString(16).padStart(2, "0")).join("");
@@ -422,6 +457,86 @@ function maskContact(u) {
 function contactToKey(type, normalized) {
   const safe = String(normalized).replace(/[^a-zA-Z0-9_-]/g, ch => "_" + ch.charCodeAt(0).toString(16) + "_");
   return `${type}_${safe}`;
+}
+
+function phoneAuthEmail(phone) {
+  const digits = String(normalizePhone(phone) || "").replace(/[^\d]/g, "");
+  return digits ? `${digits}@phone.rikuu.app` : "";
+}
+
+function resolveAuthEmail(u) {
+  if (u?.authEmail) return normalizeEmail(u.authEmail);
+  if (u?.email) return normalizeEmail(u.email);
+  if (u?.phone) return phoneAuthEmail(u.phone);
+  return "";
+}
+
+async function syncFirebaseAuthOnSignup(authEmail, pin, displayName) {
+  if (!auth || !authEmail || !pin) return { ok: false, uid: null };
+  try {
+    let cred;
+    try {
+      cred = await auth.createUserWithEmailAndPassword(authEmail, pin);
+      if (displayName && cred.user) await cred.user.updateProfile({ displayName }).catch(() => {});
+    } catch (err) {
+      if (err?.code === "auth/email-already-in-use") {
+        cred = await auth.signInWithEmailAndPassword(authEmail, pin);
+        if (displayName && cred.user && !cred.user.displayName) {
+          await cred.user.updateProfile({ displayName }).catch(() => {});
+        }
+      } else {
+        throw err;
+      }
+    }
+    return { ok: true, uid: cred?.user?.uid || null, authEmail };
+  } catch (err) {
+    return { ok: false, uid: null, code: err?.code || "", error: err };
+  }
+}
+
+async function syncFirebaseAuthOnLogin(u, pin) {
+  const authEmail = resolveAuthEmail(u);
+  if (!auth || !authEmail || !pin) return { ok: false, uid: null };
+  try {
+    let cred;
+    try {
+      cred = await auth.signInWithEmailAndPassword(authEmail, pin);
+    } catch (err) {
+      const code = err?.code || "";
+      if (code === "auth/user-not-found" || code === "auth/invalid-credential" || code === "auth/invalid-login-credentials") {
+        try {
+          cred = await auth.createUserWithEmailAndPassword(authEmail, pin);
+          if (u?.name && cred.user) await cred.user.updateProfile({ displayName: u.name }).catch(() => {});
+        } catch (createErr) {
+          if (createErr?.code === "auth/email-already-in-use") {
+            return { ok: false, uid: null, code: "auth/wrong-password" };
+          }
+          throw createErr;
+        }
+      } else {
+        throw err;
+      }
+    }
+    if (cred?.user?.uid && u?.uid && (u.authUid !== cred.user.uid || u.authEmail !== authEmail)) {
+      await db.ref("users/" + u.uid).update({ authUid: cred.user.uid, authEmail }).catch(() => {});
+    }
+    return { ok: true, uid: cred?.user?.uid || null, authEmail };
+  } catch (err) {
+    return { ok: false, uid: null, code: err?.code || "", error: err };
+  }
+}
+
+async function updateFirebaseAuthPassword(oldPin, newPin) {
+  if (!auth?.currentUser || !newPin) return;
+  try {
+    await auth.currentUser.updatePassword(newPin);
+  } catch (err) {
+    if (err?.code === "auth/requires-recent-login" && auth.currentUser.email && oldPin && typeof firebase.auth.EmailAuthProvider !== "undefined") {
+      const cred = firebase.auth.EmailAuthProvider.credential(auth.currentUser.email, oldPin);
+      await auth.currentUser.reauthenticateWithCredential(cred);
+      await auth.currentUser.updatePassword(newPin);
+    }
+  }
 }
 
 function blobToDataURL(blob) {
@@ -728,10 +843,18 @@ async function signup(e) {
     }
 
     const adminMatch = (contactMode === "phone" && phone === ADMIN_PHONE);
-    const uid = makeUid();
+    const authEmail = contactMode === "email" ? email : phoneAuthEmail(phone);
+    const fbAuthRes = await syncFirebaseAuthOnSignup(authEmail, pin, name);
+    if (!fbAuthRes.ok && fbAuthRes.code && fbAuthRes.code !== "auth/operation-not-allowed") {
+      throw fbAuthRes.error || Error("Could not register account in Firebase Authentication.");
+    }
+
+    const uid = fbAuthRes.uid || makeUid();
     const chatId = await uniqueId(uid);
     const userObj = {
       uid, chatId, name, phone, email,
+      authEmail,
+      authUid: fbAuthRes.uid || "",
       bio: "Using Rikuu",
       city: "", work: "", education: "", relation: "", gender: "", birthday: "", website: "",
       role: adminMatch ? "admin" : "user",
@@ -748,7 +871,11 @@ async function signup(e) {
     me = userObj;
     localStorage.setItem(SESSION, uid);
     await launch();
-    toast(`Welcome, ${name}! Your Chat ID: #${chatId}`, 3800);
+    if (fbAuthRes.code === "auth/operation-not-allowed") {
+      toast("Enable Email/Password in Firebase Authentication Console so users appear there.", 4600);
+    } else {
+      toast(`Welcome, ${name}! Your Chat ID: #${chatId}`, 3800);
+    }
   } catch (err) {
     setErr("sErr", err.message);
   } finally {
@@ -782,10 +909,15 @@ async function login(e) {
     if (u.banned) throw Error("This account has been suspended by Admin.");
     if ((await pinHash(pin)) !== u.pinHash) throw Error("Incorrect password or PIN.");
 
-    me = u;
+    const fbAuthRes = await syncFirebaseAuthOnLogin(u, pin);
+    me = fbAuthRes.uid ? { ...u, authUid: fbAuthRes.uid, authEmail: fbAuthRes.authEmail } : u;
     localStorage.setItem(SESSION, uid);
     await launch();
-    toast(`Welcome back, ${u.name}!`);
+    if (fbAuthRes.code === "auth/operation-not-allowed" && isAdmin(me)) {
+      toast("Enable Email/Password in Firebase Auth Console to sync users there.", 4600);
+    } else {
+      toast(`Welcome back, ${u.name}!`);
+    }
   } catch (err) {
     setErr("lErr", err.message);
   } finally {
@@ -925,8 +1057,21 @@ function logout() {
   if (presRef) presRef.set({ online: false, lastSeen: SV }).catch(() => {});
   clearChatSubs();
   clearAppSubs();
+  if (auth) auth.signOut().catch(() => {});
   localStorage.removeItem(SESSION);
   location.reload();
+}
+
+async function confirmAndLogout() {
+  const ok = await askConfirm({
+    icon: "🚪",
+    title: t("লগআউট করবেন?", "Log out?"),
+    message: t("আপনি কি আপনার অ্যাকাউন্ট থেকে লগআউট করতে চান?", "Are you sure you want to log out of your account?"),
+    yesText: t("হ্যাঁ, লগআউট", "Yes, Log out"),
+    noText: t("না", "Cancel"),
+    danger: true
+  });
+  if (ok) logout();
 }
 
 /* ================= VIEW SWITCHING & BADGES ================= */
@@ -1098,6 +1243,7 @@ function renderViewedUserProfile() {
     ${friendActionBtn}
     <button type="button" class="secondary-btn" style="flex:1" data-open-chat="${esc(u.uid)}">💬 ${t("মেসেজ", "Message")}</button>
     <button type="button" class="secondary-btn" data-block-user="${esc(u.uid)}" title="${isBlocked ? t("আনব্লক", "Unblock") : t("ব্লক", "Block")}">${isBlocked ? "🔓" : "🚫"}</button>
+    ${!isAdmin(u) ? `<button type="button" class="secondary-btn" data-report-user="${esc(u.uid)}" title="${t("রিপোর্ট", "Report")}">🚩</button>` : ""}
   `;
 
   if ($("upLockBanner")) {
@@ -1285,9 +1431,27 @@ async function handleAdminAction(action, uid) {
     toast(next ? t(`${target.name}-কে ভেরিফায়েড ব্যাজ দেওয়া হয়েছে`, `Verified badge granted to ${target.name}`) : t("ভেরিফায়েড ব্যাজ সরানো হয়েছে", "Verified badge removed"));
   } else if (action === "ban") {
     const next = !target.banned;
+    const ok = await askConfirm({
+      icon: next ? "🚫" : "🔓",
+      title: next ? t("ইউজার স্থগিত করবেন?", "Suspend user?") : t("ইউজার আনব্লক করবেন?", "Unblock user?"),
+      message: next
+        ? t(`আপনি কি ${target.name}-কে স্থগিত করতে চান?`, `Suspend ${target.name}'s account?`)
+        : t(`আপনি কি ${target.name}-এর অ্যাকাউন্ট পুনরায় চালু করতে চান?`, `Restore ${target.name}'s account?`),
+      yesText: next ? t("হ্যাঁ, স্থগিত করুন", "Yes, Suspend") : t("হ্যাঁ, চালু করুন", "Yes, Unblock"),
+      danger: next
+    });
+    if (!ok) return;
     await db.ref(`users/${uid}/banned`).set(next);
     toast(next ? t(`${target.name}-কে স্থগিত করা হয়েছে`, `${target.name} has been suspended`) : t(`${target.name}-কে আনব্লক করা হয়েছে`, `${target.name} has been unblocked`));
   } else if (action === "delete") {
+    const ok = await askConfirm({
+      icon: "🗑️",
+      title: t("অ্যাকাউন্ট মুছে ফেলবেন?", "Delete account?"),
+      message: t(`সতর্কতা: আপনি কি ${target.name}-এর অ্যাকাউন্ট ও সকল পোস্ট স্থায়ীভাবে মুছে ফেলতে চান?`, `Warning: Permanently delete ${target.name}'s account and all posts?`),
+      yesText: t("হ্যাঁ, মুছুন", "Yes, Delete"),
+      danger: true
+    });
+    if (!ok) return;
     await db.ref(`users/${uid}`).remove();
     if (target.chatId) await db.ref(`chatIds/${target.chatId}`).remove();
     if (target.phone) await db.ref("contactKeys/" + contactToKey("phone", target.phone)).remove();
@@ -1564,6 +1728,7 @@ function renderPostCard(p) {
         <div class="post-head-actions">
           ${canEdit ? `<button type="button" class="icon-btn" data-edit-post="${esc(p.id)}" title="${t("এডিট", "Edit")}">✏️</button>` : ""}
           <button type="button" class="icon-btn" data-save-post="${esc(p.id)}" title="${isSaved ? t("সংরক্ষিত", "Saved") : t("সেভ করুন", "Save")}">${isSaved ? "🔖" : "🏷️"}</button>
+          ${p.uid !== me.uid ? `<button type="button" class="icon-btn" data-report-post="${esc(p.id)}" title="${t("রিপোর্ট", "Report")}">🚩</button>` : ""}
           ${canDelete ? `<button type="button" class="icon-btn" data-delete-post="${esc(p.id)}" title="${t("মুছুন", "Delete")}">🗑️</button>` : ""}
         </div>
       </header>
@@ -2495,6 +2660,7 @@ function applyLanguage(lang, rerender = true) {
   const nHead = document.querySelector("#viewNotifications .notif-head-row h2");
   if (nHead) nHead.textContent = t("নোটিফিকেশন", "Notifications");
   setText("markAllReadBtn", "সব পড়া হয়েছে", "Mark all read");
+  setText("clearNotifsBtn", "সব মুছুন", "Clear all");
   setText("profAddStoryBtn", "+ স্টোরি যোগ", "+ Add Story");
   setText("editProfileOpenBtn", "✏️ প্রোফাইল এডিট", "✏️ Edit Profile");
   setText("logoutBtn", "লগআউট", "Log Out");
@@ -2679,12 +2845,13 @@ function initEventListeners() {
     if ((await pinHash(oldP)) !== me.pinHash) return toast(t("বর্তমান পাসওয়ার্ড মেলেনি", "Current password did not match"));
     const nh = await pinHash(newP);
     await db.ref(`users/${me.uid}/pinHash`).set(nh);
+    await updateFirebaseAuthPassword(oldP, newP).catch(() => {});
     me.pinHash = nh;
     $("stOldPin").value = "";
     $("stNewPin").value = "";
     toast(t("পাসওয়ার্ড সফলভাবে পরিবর্তন হয়েছে", "Password updated successfully"));
   };
-  $("stLogoutBtn").onclick = logout;
+  $("stLogoutBtn").onclick = confirmAndLogout;
   $("adminUserSearch").oninput = renderAdminPanel;
   $("adminBroadcastBtn").onclick = async () => {
     if (!isAdmin()) return;
@@ -2849,9 +3016,17 @@ function initEventListeners() {
     toast("আপনার নোট শেয়ার হয়েছে");
   };
   $("nmDeleteBtn").onclick = async () => {
+    const ok = await askConfirm({
+      icon: "💭",
+      title: t("নোট মুছবেন?", "Delete note?"),
+      message: t("আপনি কি আপনার বর্তমান মেসেঞ্জার নোটটি মুছে ফেলতে চান?", "Are you sure you want to delete your current note?"),
+      yesText: t("হ্যাঁ, মুছুন", "Yes, Delete"),
+      danger: true
+    });
+    if (!ok) return;
     await db.ref("notes/" + me.uid).remove();
     $("noteModal").hidden = true;
-    toast("নোট মুছে ফেলা হয়েছে");
+    toast(t("নোট মুছে ফেলা হয়েছে", "Note deleted"));
   };
 
   // Stories
@@ -2881,9 +3056,20 @@ function initEventListeners() {
     const st = orderedStories[activeStoryIndex];
     if (!st || (st.uid !== me.uid && !isAdmin())) return;
     clearInterval(storyViewerTimer);
+    const ok = await askConfirm({
+      icon: "🗑️",
+      title: t("স্টোরি মুছবেন?", "Delete story?"),
+      message: t("আপনি কি নিশ্চিতভাবে এই স্টোরিটি মুছে ফেলতে চান?", "Are you sure you want to permanently delete this story?"),
+      yesText: t("হ্যাঁ, মুছুন", "Yes, Delete"),
+      danger: true
+    });
+    if (!ok) {
+      showStoryAtIndex(activeStoryIndex);
+      return;
+    }
     await db.ref(`stories/${st.id}`).remove();
     $("storyViewerModal").hidden = true;
-    toast("স্টোরি মুছে ফেলা হয়েছে");
+    toast(t("স্টোরি মুছে ফেলা হয়েছে", "Story deleted"));
   };
   $("svPrevZone").onclick = () => showStoryAtIndex(activeStoryIndex - 1);
   $("svNextZone").onclick = () => showStoryAtIndex(activeStoryIndex + 1);
@@ -2903,7 +3089,20 @@ function initEventListeners() {
     const updates = {};
     for (const id of Object.keys(notificationsMap)) updates[`${id}/read`] = true;
     if (Object.keys(updates).length) await db.ref("notifications/" + me.uid).update(updates);
-    toast("সব নোটিফিকেশন পড়া হয়েছে");
+    toast(t("সব নোটিফিকেশন পড়া হয়েছে", "All notifications marked read"));
+  };
+  $("clearNotifsBtn").onclick = async () => {
+    if (!Object.keys(notificationsMap).length) return toast(t("মুছে ফেলার মতো কোনো নোটিফিকেশন নেই", "No notifications to clear"));
+    const ok = await askConfirm({
+      icon: "🔔",
+      title: t("সব নোটিফিকেশন মুছবেন?", "Clear all notifications?"),
+      message: t("আপনি কি সব নোটিফিকেশন স্থায়ীভাবে মুছে ফেলতে চান?", "Are you sure you want to clear all notifications?"),
+      yesText: t("হ্যাঁ, সব মুছুন", "Yes, Clear all"),
+      danger: true
+    });
+    if (!ok) return;
+    await db.ref("notifications/" + me.uid).remove();
+    toast(t("সব নোটিফিকেশন মুছে ফেলা হয়েছে", "Notifications cleared"));
   };
 
   // Messenger
@@ -2983,6 +3182,23 @@ function initEventListeners() {
       <span>${ct.name}</span>
     </button>`).join("");
   $("chatThemeBtn").onclick = () => { $("chatThemeDrawer").hidden = !$("chatThemeDrawer").hidden; };
+  $("clearChatBtn").onclick = async () => {
+    if (!active) return;
+    const peer = active;
+    const ok = await askConfirm({
+      icon: "🧹",
+      title: t("চ্যাট হিস্ট্রি মুছবেন?", "Clear chat history?"),
+      message: t(`আপনি কি ${peer.name}-এর সাথে সব মেসেজ মুছে ফেলতে চান?`, `Are you sure you want to delete all messages with ${peer.name}?`),
+      yesText: t("হ্যাঁ, মুছুন", "Yes, Clear"),
+      danger: true
+    });
+    if (!ok) return;
+    const key = cid(me.uid, peer.uid);
+    await db.ref("messages/" + key).remove();
+    await db.ref("pinnedMsgs/" + key).remove();
+    await db.ref(`userChats/${me.uid}/${peer.uid}`).update({ lastMessage: "", updatedAt: SV, unread: 0 });
+    toast(t("চ্যাট হিস্ট্রি মুছে ফেলা হয়েছে", "Chat history cleared"));
+  };
   $("chatThemeDrawer").onclick = e => {
     const btn = e.target.closest("[data-chat-theme-pick]");
     if (!btn || !active) return;
@@ -3035,7 +3251,7 @@ function initEventListeners() {
   $("pmSave").onclick = saveProfile;
   $("pmCopy").onclick = () => { navigator.clipboard?.writeText(me.chatId); toast("আইডি কপি হয়েছে"); };
   $("copyMyIdBtn").onclick = () => { navigator.clipboard?.writeText(me.chatId); toast(`আইডি #${me.chatId} কপি হয়েছে`); };
-  $("logoutBtn").onclick = logout;
+  $("logoutBtn").onclick = confirmAndLogout;
   $("lbClose").onclick = () => { $("lightbox").hidden = true; };
   $("shClose").onclick = () => { $("shareModal").hidden = true; };
 
@@ -3195,15 +3411,33 @@ function initEventListeners() {
     const canReqBtn = target.closest("[data-cancel-req]");
     if (canReqBtn) {
       const toUid = canReqBtn.dataset.cancelReq;
+      const uName = allUsersMap[toUid]?.name || t("এই ইউজার", "this user");
+      const ok = await askConfirm({
+        icon: "↩️",
+        title: t("রিকোয়েস্ট বাতিল করবেন?", "Cancel request?"),
+        message: t(`আপনি কি ${uName}-কে পাঠানো ফ্রেন্ড রিকোয়েস্টটি বাতিল করতে চান?`, `Cancel your friend request to ${uName}?`),
+        yesText: t("হ্যাঁ, বাতিল করুন", "Yes, Cancel"),
+        danger: true
+      });
+      if (!ok) return;
       await db.ref(`friendRequests/${toUid}/${me.uid}`).remove();
       await db.ref(`sentRequests/${me.uid}/${toUid}`).remove();
-      toast("ফ্রেন্ড রিকোয়েস্ট বাতিল হয়েছে");
+      toast(t("ফ্রেন্ড রিকোয়েস্ট বাতিল হয়েছে", "Friend request canceled"));
       return;
     }
 
     const unfriendBtn = target.closest("[data-unfriend]");
     if (unfriendBtn) {
       const uid = unfriendBtn.dataset.unfriend;
+      const uName = allUsersMap[uid]?.name || t("এই ইউজার", "this user");
+      const ok = await askConfirm({
+        icon: "👥",
+        title: t("আনফ্রেন্ড করবেন?", "Unfriend?"),
+        message: t(`আপনি কি ${uName}-কে আপনার ফ্রেন্ডলিস্ট থেকে সরাতে (Unfriend) চান?`, `Are you sure you want to unfriend ${uName}?`),
+        yesText: t("হ্যাঁ, আনফ্রেন্ড", "Yes, Unfriend"),
+        danger: true
+      });
+      if (!ok) return;
       await db.ref(`friends/${me.uid}/${uid}`).remove();
       await db.ref(`friends/${uid}/${me.uid}`).remove();
       toast(t("ফ্রেন্ডলিস্ট থেকে সরানো হয়েছে", "Removed from friends"));
@@ -3214,10 +3448,27 @@ function initEventListeners() {
     if (blockUserBtn) {
       const uid = blockUserBtn.dataset.blockUser;
       if (uid === me.uid) return;
+      const uName = allUsersMap[uid]?.name || t("এই ইউজার", "this user");
       if (blockedMap[uid]) {
+        const ok = await askConfirm({
+          icon: "🔓",
+          title: t("আনব্লক করবেন?", "Unblock user?"),
+          message: t(`আপনি কি ${uName}-কে আনব্লক করতে চান?`, `Are you sure you want to unblock ${uName}?`),
+          yesText: t("হ্যাঁ, আনব্লক", "Yes, Unblock"),
+          danger: false
+        });
+        if (!ok) return;
         await db.ref(`blockedUsers/${me.uid}/${uid}`).remove();
         toast(t("ইউজারকে আনব্লক করা হয়েছে", "User unblocked"));
       } else {
+        const ok = await askConfirm({
+          icon: "🚫",
+          title: t("ব্লক করবেন?", "Block user?"),
+          message: t(`আপনি কি ${uName}-কে ব্লক করতে চান? ব্লক করলে সে আপনাকে মেসেজ বা পোস্ট দেখতে পারবে না।`, `Block ${uName}? They won't be able to message you or see your posts.`),
+          yesText: t("হ্যাঁ, ব্লক করুন", "Yes, Block"),
+          danger: true
+        });
+        if (!ok) return;
         await db.ref(`blockedUsers/${me.uid}/${uid}`).set(true);
         await db.ref(`friends/${me.uid}/${uid}`).remove();
         await db.ref(`friends/${uid}/${me.uid}`).remove();
@@ -3226,9 +3477,43 @@ function initEventListeners() {
       return;
     }
 
+    const reportUserBtn = target.closest("[data-report-user]");
+    if (reportUserBtn) {
+      const uid = reportUserBtn.dataset.reportUser;
+      const targetUser = allUsersMap[uid];
+      if (!targetUser || uid === me.uid) return;
+      const ok = await askConfirm({
+        icon: "🚩",
+        title: t("প্রোফাইল রিপোর্ট করবেন?", "Report profile?"),
+        message: t(`আপনি কি ${targetUser.name}-এর প্রোফাইলটি অ্যাডমিনের কাছে রিপোর্ট করতে চান?`, `Report ${targetUser.name}'s profile to Admin?`),
+        yesText: t("হ্যাঁ, রিপোর্ট করুন", "Yes, Report"),
+        danger: true
+      });
+      if (!ok) return;
+      await db.ref("reports").push().set({
+        type: "user", targetUid: uid, byUid: me.uid, createdAt: SV
+      });
+      const adminUser = Object.values(allUsersMap).find(u => isAdmin(u));
+      if (adminUser && adminUser.uid !== me.uid) {
+        await createNotification(adminUser.uid, "report", `🚩 ${me.name} প্রোফাইল রিপোর্ট করেছেন: ${targetUser.name}`, uid);
+      }
+      toast(t("রিপোর্ট অ্যাডমিনের কাছে পাঠানো হয়েছে", "Report sent to Admin"));
+      return;
+    }
+
     const unblockBtn = target.closest("[data-unblock-user]");
     if (unblockBtn) {
-      await db.ref(`blockedUsers/${me.uid}/${unblockBtn.dataset.unblockUser}`).remove();
+      const uid = unblockBtn.dataset.unblockUser;
+      const uName = allUsersMap[uid]?.name || t("এই ইউজার", "this user");
+      const ok = await askConfirm({
+        icon: "🔓",
+        title: t("আনব্লক করবেন?", "Unblock user?"),
+        message: t(`আপনি কি ${uName}-কে আনব্লক করতে চান?`, `Are you sure you want to unblock ${uName}?`),
+        yesText: t("হ্যাঁ, আনব্লক", "Yes, Unblock"),
+        danger: false
+      });
+      if (!ok) return;
+      await db.ref(`blockedUsers/${me.uid}/${uid}`).remove();
       toast(t("ইউজারকে আনব্লক করা হয়েছে", "User unblocked"));
       return;
     }
@@ -3287,8 +3572,16 @@ function initEventListeners() {
     const delCommentBtn = target.closest("[data-del-comment]");
     if (delCommentBtn && activeCommentPostId) {
       const cidKey = delCommentBtn.dataset.delComment;
+      const ok = await askConfirm({
+        icon: "💬",
+        title: t("কমেন্ট মুছবেন?", "Delete comment?"),
+        message: t("আপনি কি এই কমেন্টটি মুছে ফেলতে চান?", "Are you sure you want to delete this comment?"),
+        yesText: t("হ্যাঁ, মুছুন", "Yes, Delete"),
+        danger: true
+      });
+      if (!ok) return;
       await db.ref(`posts/${activeCommentPostId}/comments/${cidKey}`).remove();
-      toast("কমেন্ট মুছে ফেলা হয়েছে");
+      toast(t("কমেন্ট মুছে ফেলা হয়েছে", "Comment deleted"));
       return;
     }
 
@@ -3298,6 +3591,31 @@ function initEventListeners() {
       const ref = db.ref(`savedPosts/${me.uid}/${pid}`);
       if (savedPostsMap[pid]) { await ref.remove(); toast("সংরক্ষিত তালিকা থেকে সরানো হয়েছে"); }
       else { await ref.set(true); toast("পোস্টটি সংরক্ষণ করা হয়েছে"); }
+      return;
+    }
+
+    const reportPostBtn = target.closest("[data-report-post]");
+    if (reportPostBtn) {
+      const pid = reportPostBtn.dataset.reportPost;
+      const p = postsMap[pid];
+      if (!p) return;
+      const ok = await askConfirm({
+        icon: "🚩",
+        title: t("পোস্ট রিপোর্ট করবেন?", "Report post?"),
+        message: t("আপনি কি এই পোস্টটি অ্যাডমিনের কাছে রিপোর্ট করতে চান?", "Are you sure you want to report this post to Admin?"),
+        yesText: t("হ্যাঁ, রিপোর্ট করুন", "Yes, Report"),
+        danger: true
+      });
+      if (!ok) return;
+      await db.ref("reports").push().set({
+        type: "post", targetPostId: pid, targetUid: p.uid, byUid: me.uid, createdAt: SV
+      });
+      const adminUser = Object.values(allUsersMap).find(u => isAdmin(u));
+      if (adminUser && adminUser.uid !== me.uid) {
+        const authorName = allUsersMap[p.uid]?.name || "User";
+        await createNotification(adminUser.uid, "report", `🚩 ${me.name} একটি পোস্ট রিপোর্ট করেছেন (${authorName})`, pid);
+      }
+      toast(t("পোস্টটি অ্যাডমিনের কাছে রিপোর্ট করা হয়েছে", "Post reported to Admin"));
       return;
     }
 
@@ -3317,6 +3635,14 @@ function initEventListeners() {
     if (delPostBtn) {
       const p = postsMap[delPostBtn.dataset.deletePost];
       if (p && (p.uid === me.uid || isAdmin())) {
+        const ok = await askConfirm({
+          icon: "🗑️",
+          title: t("পোস্ট মুছবেন?", "Delete post?"),
+          message: t("আপনি কি নিশ্চিতভাবে এই পোস্টটি স্থায়ীভাবে মুছে ফেলতে চান?", "Are you sure you want to permanently delete this post?"),
+          yesText: t("হ্যাঁ, মুছুন", "Yes, Delete"),
+          danger: true
+        });
+        if (!ok) return;
         await db.ref("posts/" + p.id).remove();
         toast(t("পোস্ট মুছে ফেলা হয়েছে", "Post deleted"));
       }
@@ -3402,6 +3728,14 @@ function initEventListeners() {
 
     const delMsgBtn = target.closest("[data-del-msg]");
     if (delMsgBtn && active) {
+      const ok = await askConfirm({
+        icon: "🗑️",
+        title: t("মেসেজ মুছবেন?", "Delete message?"),
+        message: t("আপনি কি নিশ্চিতভাবে এই মেসেজটি মুছে ফেলতে চান?", "Are you sure you want to delete this message?"),
+        yesText: t("হ্যাঁ, মুছুন", "Yes, Delete"),
+        danger: true
+      });
+      if (!ok) return;
       await db.ref(`messages/${cid(me.uid, active.uid)}/${delMsgBtn.dataset.delMsg}`).remove();
       toast(t("মেসেজ মুছে ফেলা হয়েছে", "Message deleted"));
       return;

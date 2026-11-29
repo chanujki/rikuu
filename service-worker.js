@@ -1,4 +1,4 @@
-const CACHE = "rikuu-shell-v6";
+const CACHE = "rikuu-shell-v7";
 const FILES = [
   "./",
   "./index.html",
@@ -8,6 +8,7 @@ const FILES = [
 ];
 
 self.addEventListener("install", event => {
+  self.skipWaiting();
   event.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)));
 });
 
