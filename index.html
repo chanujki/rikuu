@@ -41,12 +41,12 @@
       <form id="loginBox" novalidate>
         <label class="field">
           <span>Phone Number, Gmail or 6-Digit ID</span>
-          <input id="lIdentifier" type="text" autocomplete="username" placeholder="01711223344 or name@gmail.com">
+          <input id="lIdentifier" type="text" autocomplete="username" placeholder="Phone, Gmail or 6-digit ID">
         </label>
         <label class="field">
           <span>Password / PIN</span>
           <div class="pw-wrap">
-            <input id="lPin" type="password" autocomplete="current-password" placeholder="Enter password">
+            <input id="lPin" type="password" minlength="6" autocomplete="current-password" placeholder="Minimum 6 characters">
             <button type="button" class="pw-toggle" data-target="lPin" aria-label="Show password">👁️</button>
           </div>
         </label>
@@ -65,23 +65,18 @@
         </div>
         <label class="field">
           <span id="sContactLabel">Phone Number</span>
-          <input id="sContact" type="tel" inputmode="tel" autocomplete="tel" placeholder="e.g. 01712345678">
+          <input id="sContact" type="tel" inputmode="tel" autocomplete="tel" placeholder="Enter phone number">
         </label>
         <label class="field">
-          <span>Password / PIN (min 4 characters)</span>
+          <span>Password / PIN (min 6 characters)</span>
           <div class="pw-wrap">
-            <input id="sPin" type="password" maxlength="32" autocomplete="new-password" placeholder="••••••">
+            <input id="sPin" type="password" minlength="6" maxlength="32" autocomplete="new-password" placeholder="Minimum 6 characters">
             <button type="button" class="pw-toggle" data-target="sPin" aria-label="Show password">👁️</button>
           </div>
         </label>
         <div id="sErr" class="err" hidden></div>
         <button id="signBtn" type="submit" class="primary full-btn">Create Account</button>
       </form>
-
-      <div id="savedAccountsBox" class="saved-accounts" hidden>
-        <div class="saved-title">Quick Login</div>
-        <div id="savedAccountsList" class="saved-list"></div>
-      </div>
     </div>
   </section>
 
@@ -304,6 +299,7 @@
             </div>
             <h2 id="myProfileName" class="fb-prof-name"></h2>
             <p id="myProfileBio" class="fb-prof-bio"></p>
+            <div id="myProfileStatsRow" class="fb-stats-strip"></div>
             <div class="fb-prof-actions">
               <button type="button" id="profAddStoryBtn" class="primary" style="flex:1">+ স্টোরি যোগ</button>
               <button type="button" id="editProfileOpenBtn" class="secondary-btn" style="flex:1">✏️ প্রোফাইল এডিট</button>
@@ -356,7 +352,9 @@
             </div>
             <h2 id="upName" class="fb-prof-name"></h2>
             <p id="upBio" class="fb-prof-bio"></p>
+            <div id="upProfileStatsRow" class="fb-stats-strip"></div>
             <div id="upActionRow" class="fb-prof-actions"></div>
+            <div id="upLockBanner" class="profile-lock-banner" hidden></div>
             <div id="upAdminBar" class="up-admin-bar" hidden></div>
           </div>
         </div>
@@ -519,10 +517,33 @@
     </div>
     <div id="pmAvatar" class="modal-avatar-center"></div>
     <button type="button" id="pmPhotoBtn" class="secondary-btn center-btn">📷 প্রোফাইল ছবি পরিবর্তন</button>
-    <label class="field"><span>নাম</span><input id="pmName" maxlength="36"></label>
-    <label class="field"><span>বায়ো</span><input id="pmBio" maxlength="90" placeholder="আপনার সম্পর্কে লিখুন…"></label>
-    <label class="field"><span>শহর / ঠিকানা</span><input id="pmCity" maxlength="48" placeholder="যেমন: ঢাকা, বাংলাদেশ"></label>
-    <label class="field"><span>কাজ / পড়াশোনা</span><input id="pmWork" maxlength="56" placeholder="যেমন: সফটওয়্যার ডেভেলপার"></label>
+    <label class="field"><span id="pmLblName">নাম</span><input id="pmName" maxlength="36"></label>
+    <label class="field"><span id="pmLblBio">বায়ো</span><input id="pmBio" maxlength="90" placeholder="আপনার সম্পর্কে লিখুন…"></label>
+    <label class="field"><span id="pmLblCity">শহর / ঠিকানা</span><input id="pmCity" maxlength="48" placeholder="যেমন: ঢাকা, বাংলাদেশ"></label>
+    <label class="field"><span id="pmLblWork">কাজ / পেশা</span><input id="pmWork" maxlength="56" placeholder="যেমন: সফটওয়্যার ডেভেলপার"></label>
+    <label class="field"><span id="pmLblEdu">শিক্ষা প্রতিষ্ঠান</span><input id="pmEducation" maxlength="64" placeholder="যেমন: ঢাকা বিশ্ববিদ্যালয়"></label>
+    <div class="pm-two-col">
+      <label class="field">
+        <span id="pmLblRel">সম্পর্ক</span>
+        <select id="pmRelation" class="cp-privacy" style="width:100%;min-height:42px;">
+          <option value="">উল্লেখ নেই</option>
+          <option value="Single">অবিবাহিত / সিঙ্গেল</option>
+          <option value="In a relationship">রিলেশনশিপ</option>
+          <option value="Married">বিবাহিত</option>
+        </select>
+      </label>
+      <label class="field">
+        <span id="pmLblGender">লিঙ্গ</span>
+        <select id="pmGender" class="cp-privacy" style="width:100%;min-height:42px;">
+          <option value="">উল্লেখ নেই</option>
+          <option value="Male">পুরুষ</option>
+          <option value="Female">নারী</option>
+          <option value="Other">অন্যান্য</option>
+        </select>
+      </label>
+    </div>
+    <label class="field"><span id="pmLblBirth">জন্মতারিখ</span><input id="pmBirthday" type="date"></label>
+    <label class="field"><span id="pmLblWeb">ওয়েবসাইট / লিংক</span><input id="pmWebsite" maxlength="80" placeholder="https://example.com"></label>
     <div class="id-copy-box">
       <span id="pmId"></span>
       <button type="button" id="pmCopy" class="secondary-btn sm-btn">কপি আইডি</button>
@@ -597,7 +618,7 @@
         </button>
       </div>
 
-      <!-- Account, Language & Privacy Settings -->
+      <!-- Account, Language, Theme & Privacy Settings -->
       <section class="st-card">
         <div class="st-card-head">
           <h4 id="stLblAccHead">⚙️ অ্যাকাউন্ট, ভাষা ও প্রাইভেসি</h4>
@@ -611,6 +632,27 @@
             <option value="bn">বাংলা</option>
             <option value="en">English</option>
           </select>
+        </div>
+        <div class="st-setting-row">
+          <div>
+            <b id="stLblThemeTitle">অ্যাপ থিম</b>
+            <small id="stLblThemeSub">পছন্দের রঙ বেছে নিন</small>
+          </div>
+          <select id="stThemeSelect" class="cp-privacy">
+            <option value="classic">ফেসবুক ক্লাসিক</option>
+            <option value="dark">মিডনাইট ডার্ক</option>
+            <option value="amoled">পিওর অ্যামোলেড</option>
+            <option value="ocean">ওশান স্কাই</option>
+            <option value="royal">রয়্যাল ভায়োলেট</option>
+            <option value="rose">রোজ গোল্ড</option>
+          </select>
+        </div>
+        <div class="st-setting-row">
+          <div>
+            <b id="stLblLockTitle">প্রোফাইল লক</b>
+            <small id="stLblLockSub">অচেনা লোকজন পোস্ট ও তথ্য দেখবে না</small>
+          </div>
+          <input id="stProfileLockToggle" type="checkbox" class="st-switch">
         </div>
         <div class="st-setting-row">
           <div>
@@ -630,19 +672,47 @@
             <option value="onlyme">🔒 শুধু আমি</option>
           </select>
         </div>
+        <div class="st-setting-row">
+          <div>
+            <b id="stLblMsgPrivTitle">মেসেজ রিসিভ প্রাইভেসি</b>
+            <small id="stLblMsgPrivSub">কে আপনাকে মেসেজ পাঠাতে পারবে</small>
+          </div>
+          <select id="stMsgPrivacySelect" class="cp-privacy">
+            <option value="everyone">🌐 সবাই</option>
+            <option value="friends">👥 শুধু বন্ধু</option>
+          </select>
+        </div>
+        <div class="st-setting-row">
+          <div>
+            <b id="stLblReqPrivTitle">ফ্রেন্ড রিকোয়েস্ট প্রাইভেসি</b>
+            <small id="stLblReqPrivSub">কে আপনাকে ফ্রেন্ড রিকোয়েস্ট পাঠাবে</small>
+          </div>
+          <select id="stReqPrivacySelect" class="cp-privacy">
+            <option value="everyone">🌐 সবাই</option>
+            <option value="none">🔒 কেউ না</option>
+          </select>
+        </div>
         <button type="button" id="stEditProfileBtn" class="secondary-btn full-btn" style="margin-top:8px;">✏️ প্রোফাইল তথ্য ও ছবি এডিট</button>
       </section>
 
-      <!-- Security / Change PIN -->
+      <!-- Blocked Users Manager -->
+      <section id="stBlockedCard" class="st-card">
+        <div class="st-card-head">
+          <h4 id="stLblBlockHead">🚫 ব্লক করা ইউজার</h4>
+        </div>
+        <div id="stBlockedList" class="st-blocked-list"></div>
+      </section>
+
+      <!-- Security / Change Password -->
       <section class="st-card">
         <div class="st-card-head">
-          <h4 id="stLblSecHead">🔐 পাসওয়ার্ড / পিন পরিবর্তন</h4>
+          <h4 id="stLblSecHead">🔐 পাসওয়ার্ড পরিবর্তন (কমপক্ষে ৬)</h4>
         </div>
         <div class="st-pin-grid">
-          <input id="stOldPin" type="password" placeholder="বর্তমান পিন">
-          <input id="stNewPin" type="password" placeholder="নতুন পিন (কমপক্ষে ৪)">
+          <input id="stOldPin" type="password" placeholder="বর্তমান পাসওয়ার্ড">
+          <input id="stNewPin" type="password" minlength="6" placeholder="নতুন পাসওয়ার্ড (৬+)">
         </div>
-        <button type="button" id="stChangePinBtn" class="secondary-btn full-btn">পিন আপডেট করুন</button>
+        <button type="button" id="stChangePinBtn" class="secondary-btn full-btn">পাসওয়ার্ড আপডেট করুন</button>
       </section>
 
       <button type="button" id="stLogoutBtn" class="danger-outline-btn full-btn">🚪 অ্যাকাউন্ট থেকে লগআউট</button>

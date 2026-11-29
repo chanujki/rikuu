@@ -491,48 +491,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .center-btn { margin: 0 auto 14px; }
 .sm-btn { min-height: 36px; padding: 6px 12px; font-size: 0.82rem; }
 
-.saved-accounts {
-  margin-top: 16px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
-}
-
-.saved-title {
-  font-size: 0.8rem;
-  font-weight: 600;
-  color: var(--text-muted);
-  margin-bottom: 8px;
-}
-
-.saved-list {
-  display: grid;
-  gap: 8px;
-}
-
-.saved-acc-btn {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 52px;
-  padding: 8px 10px;
-  border-radius: 12px;
-  border: 1px solid var(--border);
-  background: var(--panel-alt);
-  text-align: left;
-}
-
-.saved-acc-meta { flex: 1; min-width: 0; }
-.saved-acc-meta b { display: block; font-size: 0.88rem; }
-.saved-acc-meta span {
-  display: block;
-  font-size: 0.76rem;
-  color: var(--text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 /* ============ TOP BAR & SEARCH ============ */
 .app-shell {
   min-height: 100dvh;
@@ -2585,6 +2543,55 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   color: var(--danger);
   font-weight: 600;
   margin-left: 8px;
+}
+
+.pm-two-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.fb-stats-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0 0 10px;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.fb-stats-strip b {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.profile-lock-banner {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--brand-soft);
+  color: var(--brand-primary);
+  font-size: 0.82rem;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.st-blocked-list {
+  display: grid;
+  gap: 8px;
+}
+
+.st-blocked-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--panel-alt);
+  font-size: 0.84rem;
 }
 
 @media (prefers-reduced-motion: reduce) {

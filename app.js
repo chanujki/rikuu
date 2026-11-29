@@ -3,7 +3,18 @@
    Rikuu Mobile — Social & Messenger App
    ========================================================================== */
 
-const firebaseConfig = window.__FIREBASE_CONFIG__ || {};
+const DEFAULT_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyC1kOrTSnHz9m1YzmfE4Zu1KFwGCyQ5kRg",
+  authDomain: "rikuu-9fc12.firebaseapp.com",
+  databaseURL: "https://rikuu-9fc12-default-rtdb.firebaseio.com",
+  projectId: "rikuu-9fc12",
+  storageBucket: "rikuu-9fc12.firebasestorage.app",
+  messagingSenderId: "501319584733",
+  appId: "1:501319584733:web:a15d1dcb53f19a66e50434"
+};
+
+const envFb = window.__FIREBASE_CONFIG__ || {};
+const firebaseConfig = envFb.apiKey && envFb.databaseURL ? envFb : DEFAULT_FIREBASE_CONFIG;
 const hasFirebaseConfig = Boolean(
   firebaseConfig.apiKey &&
   firebaseConfig.databaseURL &&
@@ -228,7 +239,9 @@ function createMockDb() {
 
 let db, SV;
 if (hasFirebaseConfig) {
-  firebase.initializeApp(firebaseConfig);
+  if (!firebase.apps || !firebase.apps.length) {
+    firebase.initializeApp(firebaseConfig);
+  }
   db = firebase.database();
   SV = firebase.database.ServerValue.TIMESTAMP;
 } else {
@@ -237,9 +250,19 @@ if (hasFirebaseConfig) {
   SV = mockDb._SV;
 }
 
+function dbErrorMsg(err, fallbackBn, fallbackEn) {
+  const msg = String(err?.message || err || "");
+  if (/permission_denied|permission denied/i.test(msg)) {
+    return t("ফায়ারবেস পারমিশন ব্লক করেছে — রুলস চেক করুন", "Firebase permission denied — check database rules");
+  }
+  if (/network|offline|disconnected|timeout/i.test(msg)) {
+    return t("ইন্টারনেট সংযোগ সমস্যা, আবার চেষ্টা করুন", "Network error, please try again");
+  }
+  return t(fallbackBn || "কাজটি সম্পন্ন হয়নি", fallbackEn || msg || "Action failed");
+}
+
 const SESSION = "rikuu_session_v3";
 const THEME_KEY = "rikuu_theme_v3";
-const SAVED_ACC_KEY = "rikuu_saved_accounts_v3";
 const DEF_PRIVACY_KEY = "rikuu_def_privacy_v1";
 const LANG_KEY = "rikuu_lang_v1";
 const ADMIN_PHONE = "01771306867";
@@ -377,6 +400,25 @@ function normalizeEmail(raw) {
   return String(raw || "").trim().toLowerCase();
 }
 
+function maskPhone(raw) {
+  const p = normalizePhone(raw);
+  if (!p) return "";
+  return p.slice(0, 2) + "******";
+}
+
+function maskEmail(raw) {
+  const e = normalizeEmail(raw);
+  if (!e || !e.includes("@")) return "";
+  const [user, domain] = e.split("@");
+  return `${user.slice(0, 2)}****@${domain}`;
+}
+
+function maskContact(u) {
+  if (u?.phone) return maskPhone(u.phone);
+  if (u?.email) return maskEmail(u.email);
+  return "#" + (u?.chatId || "");
+}
+
 function contactToKey(type, normalized) {
   const safe = String(normalized).replace(/[^a-zA-Z0-9_-]/g, ch => "_" + ch.charCodeAt(0).toString(16) + "_");
   return `${type}_${safe}`;
@@ -419,7 +461,7 @@ let contactMode = "phone";
 let feedFilter = "all";
 let active = null;
 let presRef = null, recentRef = null, callWatchRef = null;
-let allUsersMap = {}, presenceMap = {}, friendsMap = {}, reqInMap = {}, reqOutMap = {};
+let allUsersMap = {}, presenceMap = {}, friendsMap = {}, reqInMap = {}, reqOutMap = {}, blockedMap = {};
 let postsMap = {}, storiesMap = {}, notesMap = {}, notificationsMap = {}, savedPostsMap = {};
 let recentList = [], cache = {}, chatSubs = [], appSubs = [];
 let replyTo = null, forceScroll = false, currentPinnedMsg = null;
@@ -454,17 +496,6 @@ function cycleTheme() {
   const next = THEMES[(idx + 1) % THEMES.length];
   applyTheme(next.id);
   toast(`থিম: ${next.name}`);
-}
-
-/* ---------- Saved Accounts Helper ---------- */
-function getSavedAccounts() {
-  try { return JSON.parse(localStorage.getItem(SAVED_ACC_KEY) || "[]") || []; } catch (_) { return []; }
-}
-
-function rememberAccount(u) {
-  const list = getSavedAccounts().filter(x => x.uid !== u.uid && x.uid !== "demo_rakib");
-  list.unshift({ uid: u.uid, name: u.name, chatId: u.chatId, phone: u.phone || "", email: u.email || "", photo: u.photo || "" });
-  try { localStorage.setItem(SAVED_ACC_KEY, JSON.stringify(list.slice(0, 4))); } catch (_) {}
 }
 
 /* ---------- Community Seed & Demo Login Cleanup ---------- */
@@ -603,8 +634,7 @@ async function seedCommunityIfNeeded() {
     await db.ref("notifications/demo_rakib").remove();
     await db.ref("posts/post_3").remove();
     try {
-      const cleanedSaved = getSavedAccounts().filter(x => x.uid !== "demo_rakib");
-      localStorage.setItem(SAVED_ACC_KEY, JSON.stringify(cleanedSaved));
+      localStorage.removeItem("rikuu_saved_accounts_v3");
       if (localStorage.getItem(SESSION) === "demo_rakib") localStorage.removeItem(SESSION);
     } catch (_) {}
     await db.ref("meta/cleaned_demo_rakib_v1").set(true);
@@ -612,30 +642,48 @@ async function seedCommunityIfNeeded() {
 }
 
 async function setupNewUserStarterConnections(uid, name, chatId) {
-  const now = Date.now();
-  await db.ref(`friends/${uid}/demo_sadia`).set(true);
-  await db.ref(`friends/demo_sadia/${uid}`).set(true);
-  await db.ref(`friends/${uid}/demo_tanvir`).set(true);
-  await db.ref(`friends/demo_tanvir/${uid}`).set(true);
-  await db.ref(`friendRequests/${uid}/demo_nusrat`).set({ from: "demo_nusrat", createdAt: now });
+  try {
+    const now = Date.now();
+    const [sadiaSnap, tanvirSnap, nusratSnap] = await Promise.all([
+      db.ref("users/demo_sadia").once("value"),
+      db.ref("users/demo_tanvir").once("value"),
+      db.ref("users/demo_nusrat").once("value")
+    ]);
+    const sadia = sadiaSnap.val();
+    const tanvir = tanvirSnap.val();
+    const nusrat = nusratSnap.val();
 
-  const key = cid(uid, "demo_sadia");
-  const greet = `স্বাগতম ${name}! Rikuu-তে আপনার অ্যাকাউন্ট তৈরি হয়েছে। এখানেই ফেসবুক ফিড ও মেসেঞ্জার একসাথে ব্যবহার করতে পারবেন।`;
-  await db.ref(`messages/${key}`).push().set({
-    senderId: "demo_sadia", receiverId: uid, text: greet, type: "text", createdAt: now
-  });
-  await db.ref(`userChats/${uid}/demo_sadia`).set({
-    uid: "demo_sadia", name: "সাদিয়া ইসলাম", chatId: "419283",
-    lastMessage: greet, updatedAt: now, unread: 1
-  });
-  await db.ref(`userChats/demo_sadia/${uid}`).set({
-    uid, name, chatId, lastMessage: greet, updatedAt: now, unread: 0
-  });
-  await db.ref(`notifications/${uid}`).push().set({
-    fromUid: "demo_nusrat", type: "friend_request",
-    text: "নুসরাত জাহান আপনাকে ফ্রেন্ড রিকোয়েস্ট পাঠিয়েছেন",
-    read: false, createdAt: now
-  });
+    if (sadia && !sadia.banned) {
+      await db.ref(`friends/${uid}/demo_sadia`).set(true);
+      await db.ref(`friends/demo_sadia/${uid}`).set(true);
+      const key = cid(uid, "demo_sadia");
+      const greet = `স্বাগতম ${name}! Rikuu-তে আপনার অ্যাকাউন্ট তৈরি হয়েছে। এখানেই ফেসবুক ফিড ও মেসেঞ্জার একসাথে ব্যবহার করতে পারবেন।`;
+      await db.ref(`messages/${key}`).push().set({
+        senderId: "demo_sadia", receiverId: uid, text: greet, type: "text", createdAt: now
+      });
+      await db.ref(`userChats/${uid}/demo_sadia`).set({
+        uid: "demo_sadia", name: sadia.name || "সাদিয়া ইসলাম", chatId: sadia.chatId || "419283",
+        photo: sadia.photo || null, lastMessage: greet, updatedAt: now, unread: 1
+      });
+      await db.ref(`userChats/demo_sadia/${uid}`).set({
+        uid, name, chatId, lastMessage: greet, updatedAt: now, unread: 0
+      });
+    }
+
+    if (tanvir && !tanvir.banned) {
+      await db.ref(`friends/${uid}/demo_tanvir`).set(true);
+      await db.ref(`friends/demo_tanvir/${uid}`).set(true);
+    }
+
+    if (nusrat && !nusrat.banned) {
+      await db.ref(`friendRequests/${uid}/demo_nusrat`).set({ from: "demo_nusrat", createdAt: now });
+      await db.ref(`notifications/${uid}`).push().set({
+        fromUid: "demo_nusrat", type: "friend_request",
+        text: `${nusrat.name || "নুসরাত জাহান"} আপনাকে ফ্রেন্ড রিকোয়েস্ট পাঠিয়েছেন`,
+        read: false, createdAt: now
+      });
+    }
+  } catch (_) {}
 }
 
 /* ================= AUTHENTICATION (ENGLISH) ================= */
@@ -668,7 +716,7 @@ async function signup(e) {
     contactKey = contactToKey("email", email);
   }
 
-  if (pin.length < 4) return setErr("sErr", "Password / PIN must be at least 4 characters.");
+  if (pin.length < 6) return setErr("sErr", "Password / PIN must be at least 6 characters.");
 
   $("signBtn").disabled = true;
   try {
@@ -685,7 +733,7 @@ async function signup(e) {
     const userObj = {
       uid, chatId, name, phone, email,
       bio: "Using Rikuu",
-      city: "", work: "",
+      city: "", work: "", education: "", relation: "", gender: "", birthday: "", website: "",
       role: adminMatch ? "admin" : "user",
       verified: adminMatch,
       cover: "/src/assets/images/dhaka_skyline_cover_1795959141027.jpg",
@@ -698,7 +746,6 @@ async function signup(e) {
     await setupNewUserStarterConnections(uid, name, chatId);
 
     me = userObj;
-    rememberAccount(userObj);
     localStorage.setItem(SESSION, uid);
     await launch();
     toast(`Welcome, ${name}! Your Chat ID: #${chatId}`, 3800);
@@ -716,7 +763,7 @@ async function login(e) {
   const pin = $("lPin").value.trim();
 
   if (!raw) return setErr("lErr", "Enter your phone number, Gmail or 6-digit ID.");
-  if (pin.length < 4) return setErr("lErr", "Please enter your password or PIN.");
+  if (pin.length < 6) return setErr("lErr", "Password / PIN must be at least 6 characters.");
 
   $("loginBtn").disabled = true;
   try {
@@ -736,7 +783,6 @@ async function login(e) {
     if ((await pinHash(pin)) !== u.pinHash) throw Error("Incorrect password or PIN.");
 
     me = u;
-    rememberAccount(u);
     localStorage.setItem(SESSION, uid);
     await launch();
     toast(`Welcome back, ${u.name}!`);
@@ -745,34 +791,6 @@ async function login(e) {
   } finally {
     $("loginBtn").disabled = false;
   }
-}
-
-async function quickLoginUid(uid) {
-  const u = (await db.ref("users/" + uid).once("value")).val();
-  if (!u) return toast("Account not found.");
-  if (u.banned) return toast("This account has been suspended.");
-  me = u;
-  rememberAccount(u);
-  localStorage.setItem(SESSION, uid);
-  await launch();
-  toast(`Signed in as ${u.name}`);
-}
-
-async function renderAuthQuickAccounts() {
-  const items = getSavedAccounts().filter(x => x.uid !== "demo_rakib");
-  const box = $("savedAccountsBox");
-  const list = $("savedAccountsList");
-  if (!items.length) { box.hidden = true; return; }
-  box.hidden = false;
-  list.innerHTML = items.map(u => `
-    <button type="button" class="saved-acc-btn" data-quick-uid="${esc(u.uid)}">
-      ${avatar(u.name, u.uid, "sm", u.photo)}
-      <div class="saved-acc-meta">
-        <b>${esc(u.name)}</b>
-        <span>${esc(u.phone || u.email || ("#" + u.chatId))}</span>
-      </div>
-    </button>
-  `).join("");
 }
 
 /* ================= LAUNCH & GLOBAL LISTENERS ================= */
@@ -890,6 +908,14 @@ async function launch() {
     if (currentView === "notifications") renderNotifications();
   });
 
+  listenApp(db.ref("blockedUsers/" + me.uid), "value", s => {
+    blockedMap = s.val() || {};
+    if (!$("settingsDrawer").hidden) renderSettingsDrawer();
+    if (currentView === "feed") renderFeed();
+    else if (currentView === "friends") renderFriendsView();
+    else if (currentView === "userProfile") renderViewedUserProfile();
+  });
+
   watchIncomingCalls();
   loadRecent();
   switchView("feed");
@@ -966,19 +992,34 @@ function renderProfileHeaderUI() {
   $("myProfileName").innerHTML = `${esc(me.name)}${userBadgesHtml(me)}`;
   $("myProfileBio").textContent = me.bio || t("এখনো বায়ো যোগ করা হয়নি", "No bio added yet");
 
+  const friendUids = Object.keys(friendsMap).filter(uid => allUsersMap[uid]);
+  const myPostsCount = Object.values(postsMap).filter(p => p.uid === me.uid).length;
+  if ($("myProfileStatsRow")) {
+    $("myProfileStatsRow").innerHTML = `
+      <span><b>${friendUids.length}</b> ${t("বন্ধু", "Friends")}</span>
+      <span>·</span>
+      <span><b>${myPostsCount}</b> ${t("পোস্ট", "Posts")}</span>
+      ${me.profileLocked ? `<span>·</span><span>🔒 ${t("প্রোফাইল লকড", "Locked")}</span>` : ""}
+    `;
+  }
+
   const details = [];
   if (isAdmin()) details.push(`👑 <span>${t("ভূমিকা", "Role")}: <b>${t("ভেরিফায়েড অ্যাডমিন", "Verified Admin")}</b></span>`);
   if (me.work) details.push(`💼 <span>${t("কাজ", "Work")}: <b>${esc(me.work)}</b></span>`);
+  if (me.education) details.push(`🎓 <span>${t("শিক্ষা", "Education")}: <b>${esc(me.education)}</b></span>`);
   if (me.city) details.push(`📍 <span>${t("শহর", "City")}: <b>${esc(me.city)}</b></span>`);
-  if (me.phone) details.push(`📞 <span>${t("মোবাইল", "Phone")}: <b>${esc(me.phone)}</b></span>`);
-  if (me.email) details.push(`✉️ <span>${t("জিমেইল", "Email")}: <b>${esc(me.email)}</b></span>`);
+  if (me.relation) details.push(`❤️ <span>${t("সম্পর্ক", "Relationship")}: <b>${esc(me.relation)}</b></span>`);
+  if (me.gender) details.push(`👤 <span>${t("লিঙ্গ", "Gender")}: <b>${esc(me.gender)}</b></span>`);
+  if (me.birthday) details.push(`🎂 <span>${t("জন্মদিন", "Birthday")}: <b>${esc(me.birthday)}</b></span>`);
+  if (me.website) details.push(`🔗 <span>${t("লিংক", "Website")}: <b>${esc(me.website)}</b></span>`);
+  if (me.phone) details.push(`📞 <span>${t("মোবাইল", "Phone")}: <b>${esc(isAdmin() ? me.phone : maskPhone(me.phone))}</b></span>`);
+  if (me.email) details.push(`✉️ <span>${t("জিমেইল", "Email")}: <b>${esc(isAdmin() ? me.email : maskEmail(me.email))}</b></span>`);
   details.push(`🆔 <span>${t("চ্যাট আইডি", "Chat ID")}: <b>#${esc(me.chatId)}</b></span>`);
 
   $("myProfileDetails").innerHTML = details
     .map(d => `<div class="fb-detail-item">${d}</div>`)
     .join("");
 
-  const friendUids = Object.keys(friendsMap).filter(uid => allUsersMap[uid]);
   $("profFriendCount").textContent = `(${friendUids.length})`;
   const previewFriends = friendUids.slice(0, 6).map(uid => allUsersMap[uid]);
   $("profFriendsPreview").innerHTML = previewFriends.length
@@ -1017,6 +1058,8 @@ function renderViewedUserProfile() {
   const isFriend = Boolean(friendsMap[u.uid]);
   const isSent = Boolean(reqOutMap[u.uid]);
   const isIncoming = Boolean(reqInMap[u.uid]);
+  const isBlocked = Boolean(blockedMap[u.uid]);
+  const isLocked = Boolean(u.profileLocked && !isFriend && !isAdmin());
   const online = Boolean(presenceMap[u.uid]?.online) && !u.hideOnline;
 
   $("upHeaderName").innerHTML = `${esc(u.name)}${userBadgesHtml(u)}`;
@@ -1024,26 +1067,53 @@ function renderViewedUserProfile() {
   $("upCoverImg").src = u.cover || "/src/assets/images/dhaka_skyline_cover_1795959141027.jpg";
   $("upAvatar").innerHTML = avatar(u.name, u.uid, "big", u.photo, online);
   $("upName").innerHTML = `${esc(u.name)}${userBadgesHtml(u)}`;
-  $("upBio").textContent = u.bio || "Rikuu ব্যবহারকারী";
+  $("upBio").textContent = u.bio || t("Rikuu ব্যবহারকারী", "Rikuu User");
+
+  const uFriendUids = Object.keys(viewedProfileFriends).filter(fid => allUsersMap[fid]);
+  const userPostsAll = Object.values(postsMap).filter(p => {
+    if (p.uid !== u.uid) return false;
+    if (isAdmin()) return true;
+    if (p.privacy === "onlyme") return false;
+    if (p.privacy === "friends" && !isFriend) return false;
+    return true;
+  }).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+
+  if ($("upProfileStatsRow")) {
+    $("upProfileStatsRow").innerHTML = `
+      <span><b>${uFriendUids.length}</b> ${t("বন্ধু", "Friends")}</span>
+      <span>·</span>
+      <span><b>${userPostsAll.length}</b> ${t("পোস্ট", "Posts")}</span>
+    `;
+  }
 
   const friendActionBtn = isFriend
-    ? `<button type="button" class="secondary-btn" style="flex:1" data-unfriend="${esc(u.uid)}">✓ ${t("বন্ধু (আনফ্রেন্ড)", "Friends (Unfriend)")}</button>`
+    ? `<button type="button" class="secondary-btn" style="flex:1" data-unfriend="${esc(u.uid)}">✓ ${t("বন্ধু", "Friends")}</button>`
     : isIncoming
-      ? `<button type="button" class="primary" style="flex:1" data-accept-req="${esc(u.uid)}">${t("রিকোয়েস্ট গ্রহণ", "Accept Request")}</button>`
+      ? `<button type="button" class="primary" style="flex:1" data-accept-req="${esc(u.uid)}">${t("রিকোয়েস্ট গ্রহণ", "Accept")}</button>`
       : isSent
-        ? `<button type="button" class="secondary-btn" style="flex:1" data-cancel-req="${esc(u.uid)}">${t("রিকোয়েস্ট পাঠানো", "Request Sent")}</button>`
+        ? `<button type="button" class="secondary-btn" style="flex:1" data-cancel-req="${esc(u.uid)}">${t("পাঠানো হয়েছে", "Sent")}</button>`
         : `<button type="button" class="primary" style="flex:1" data-send-req="${esc(u.uid)}">+ ${t("বন্ধু যোগ", "Add Friend")}</button>`;
 
   $("upActionRow").innerHTML = `
     ${friendActionBtn}
     <button type="button" class="secondary-btn" style="flex:1" data-open-chat="${esc(u.uid)}">💬 ${t("মেসেজ", "Message")}</button>
+    <button type="button" class="secondary-btn" data-block-user="${esc(u.uid)}" title="${isBlocked ? t("আনব্লক", "Unblock") : t("ব্লক", "Block")}">${isBlocked ? "🔓" : "🚫"}</button>
   `;
+
+  if ($("upLockBanner")) {
+    if (isLocked) {
+      $("upLockBanner").hidden = false;
+      $("upLockBanner").innerHTML = `🔒 <span>${t(`${u.name} তাঁর প্রোফাইল লক করেছেন। বিস্তারিত দেখতে বন্ধু হন।`, `${u.name} locked their profile. Add as friend to see details.`)}</span>`;
+    } else {
+      $("upLockBanner").hidden = true;
+    }
+  }
 
   if (isAdmin()) {
     $("upAdminBar").hidden = false;
     $("upAdminBar").innerHTML = `
       <button type="button" data-adm-verify="${esc(u.uid)}">${isVerified(u) ? t("✓ ভেরিফাই সরান", "✓ Unverify") : t("✓ ভেরিফাই দিন", "✓ Verify")}</button>
-      <button type="button" data-adm-ban="${esc(u.uid)}">${u.banned ? t("আনব্লক করুন", "Unblock") : t("🚫 ব্লক করুন", "🚫 Block")}</button>
+      <button type="button" data-adm-ban="${esc(u.uid)}">${u.banned ? t("আনব্লক করুন", "Unblock") : t("🚫 সাসপেন্ড", "🚫 Suspend")}</button>
       <button type="button" style="color:var(--danger)" data-adm-del="${esc(u.uid)}">🗑️ ${t("মুছুন", "Delete")}</button>
     `;
   } else {
@@ -1052,9 +1122,16 @@ function renderViewedUserProfile() {
 
   const activeNote = getActiveNote(u.uid);
   const details = [];
-  if (activeNote) details.push(`💭 <span>${t("বর্তমান নোট", "Current Note")}: <b>${esc(activeNote.text)}</b></span>`);
-  if (u.work) details.push(`💼 <span>${t("কাজ", "Work")}: <b>${esc(u.work)}</b></span>`);
-  if (u.city) details.push(`📍 <span>${t("থাকেন", "Lives in")}: <b>${esc(u.city)}</b></span>`);
+  if (!isLocked) {
+    if (activeNote) details.push(`💭 <span>${t("বর্তমান নোট", "Current Note")}: <b>${esc(activeNote.text)}</b></span>`);
+    if (u.work) details.push(`💼 <span>${t("কাজ", "Work")}: <b>${esc(u.work)}</b></span>`);
+    if (u.education) details.push(`🎓 <span>${t("শিক্ষা", "Education")}: <b>${esc(u.education)}</b></span>`);
+    if (u.city) details.push(`📍 <span>${t("থাকেন", "Lives in")}: <b>${esc(u.city)}</b></span>`);
+    if (u.relation) details.push(`❤️ <span>${t("সম্পর্ক", "Relationship")}: <b>${esc(u.relation)}</b></span>`);
+    if (u.gender) details.push(`👤 <span>${t("লিঙ্গ", "Gender")}: <b>${esc(u.gender)}</b></span>`);
+    if (u.birthday) details.push(`🎂 <span>${t("জন্মদিন", "Birthday")}: <b>${esc(u.birthday)}</b></span>`);
+    if (u.website) details.push(`🔗 <span>${t("লিংক", "Website")}: <b>${esc(u.website)}</b></span>`);
+  }
   if (isAdmin() && u.phone) details.push(`📞 <span>${t("মোবাইল", "Phone")}: <b>${esc(u.phone)}</b></span>`);
   if (isAdmin() && u.email) details.push(`✉️ <span>${t("জিমেইল", "Email")}: <b>${esc(u.email)}</b></span>`);
   details.push(`🆔 <span>${t("চ্যাট আইডি", "Chat ID")}: <b>#${esc(u.chatId)}</b></span>`);
@@ -1062,7 +1139,13 @@ function renderViewedUserProfile() {
 
   $("upDetails").innerHTML = details.map(d => `<div class="fb-detail-item">${d}</div>`).join("");
 
-  const uFriendUids = Object.keys(viewedProfileFriends).filter(fid => allUsersMap[fid]);
+  if (isLocked) {
+    $("upFriendCount").textContent = "";
+    $("upFriendsPreview").innerHTML = `<div class="muted-sub" style="grid-column:1/-1;">🔒 ${t("প্রোফাইল লক করা আছে", "Profile is locked")}</div>`;
+    renderPostsInto($("upTimelinePosts"), [], t("প্রোফাইল লক থাকায় পোস্টগুলো লুকানো আছে।", "Posts are hidden because this profile is locked."));
+    return;
+  }
+
   $("upFriendCount").textContent = `(${uFriendUids.length})`;
   $("upFriendsPreview").innerHTML = uFriendUids.length
     ? uFriendUids.slice(0, 6).map(fid => {
@@ -1078,17 +1161,7 @@ function renderViewedUserProfile() {
       }).join("")
     : `<div class="muted-sub" style="grid-column:1/-1;">${t("এখনো কোনো বন্ধু নেই।", "No friends yet.")}</div>`;
 
-  const userPosts = Object.values(postsMap)
-    .filter(p => {
-      if (p.uid !== u.uid) return false;
-      if (isAdmin()) return true;
-      if (p.privacy === "onlyme") return false;
-      if (p.privacy === "friends" && !isFriend) return false;
-      return true;
-    })
-    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-
-  renderPostsInto($("upTimelinePosts"), userPosts, "এই ইউজার এখনো কোনো পোস্ট করেননি।");
+  renderPostsInto($("upTimelinePosts"), userPostsAll, t("এই ইউজার এখনো কোনো পোস্ট করেননি।", "No posts from this user yet."));
 }
 
 /* ================= RIGHT-SIDE SETTINGS & ADMIN MENU ================= */
@@ -1111,10 +1184,28 @@ function renderSettingsDrawer() {
   if (!me) return;
   $("stProfileAvatar").innerHTML = avatar(me.name, me.uid, "", me.photo);
   $("stProfileName").innerHTML = `${esc(me.name)}${userBadgesHtml(me)}`;
-  $("stProfileSub").textContent = `#${me.chatId} · ${t("প্রোফাইল দেখুন", "View Profile")}`;
+  $("stProfileSub").textContent = `#${me.chatId} · ${maskContact(me)} · ${t("প্রোফাইল দেখুন", "View Profile")}`;
   $("stLanguageSelect").value = appLang;
+  if ($("stThemeSelect")) $("stThemeSelect").value = localStorage.getItem(THEME_KEY) || "classic";
+  if ($("stProfileLockToggle")) $("stProfileLockToggle").checked = Boolean(me.profileLocked);
   $("stOnlineToggle").checked = !me.hideOnline;
   $("stDefaultPrivacy").value = localStorage.getItem(DEF_PRIVACY_KEY) || "public";
+  if ($("stMsgPrivacySelect")) $("stMsgPrivacySelect").value = me.msgPrivacy || "everyone";
+  if ($("stReqPrivacySelect")) $("stReqPrivacySelect").value = me.reqPrivacy || "everyone";
+
+  const blockedIds = Object.keys(blockedMap).filter(uid => allUsersMap[uid]);
+  if ($("stBlockedList")) {
+    $("stBlockedList").innerHTML = blockedIds.length
+      ? blockedIds.map(uid => {
+          const bu = allUsersMap[uid];
+          return `
+            <div class="st-blocked-row">
+              <span>${esc(bu.name)}</span>
+              <button type="button" class="secondary-btn sm-btn" data-unblock-user="${esc(uid)}">${t("আনব্লক", "Unblock")}</button>
+            </div>`;
+        }).join("")
+      : `<div class="muted-sub">${t("কাউকে ব্লক করা হয়নি।", "No blocked users.")}</div>`;
+  }
   renderAdminPanel();
 }
 
@@ -1169,7 +1260,7 @@ function renderAdminPanel() {
         <div>📝 <b>${postCnt} ${t("পোস্ট", "posts")}</b></div>
         <div>📍 <b>${esc(u.city || t("অজানা", "N/A"))}</b></div>
         <div>💼 <b>${esc(u.work || t("অজানা", "N/A"))}</b></div>
-        <div>🗓️ <b>${dayLabel(u.createdAt)}</b></div>
+        <div>🎓 <b>${esc(u.education || t("অজানা", "N/A"))}</b></div>
         <div>🟢 <b>${isOnline ? t("অ্যাক্টিভ", "Active") : t("অফলাইন", "Offline")}</b></div>
       </div>
       <div class="admin-user-btns">
@@ -1253,12 +1344,19 @@ function openCreateStoryModal() {
 async function publishStory() {
   const text = $("storyTextInput").value.trim();
   if (!text && !storyImageData) return toast("স্টোরিতে কিছু লিখুন অথবা ছবি দিন");
-  const ref = db.ref("stories").push();
-  await ref.set({
-    id: ref.key, uid: me.uid, text, image: storyImageData || null, bg: storyBg, createdAt: SV
-  });
-  $("storyModal").hidden = true;
-  toast("স্টোরি শেয়ার হয়েছে");
+  $("publishStoryBtn").disabled = true;
+  try {
+    const ref = db.ref("stories").push();
+    await ref.set({
+      id: ref.key, uid: me.uid, text, image: storyImageData || null, bg: storyBg, createdAt: SV
+    });
+    $("storyModal").hidden = true;
+    toast("স্টোরি শেয়ার হয়েছে");
+  } catch (err) {
+    toast(dbErrorMsg(err, "স্টোরি শেয়ার করা যায়নি", "Failed to publish story"));
+  } finally {
+    $("publishStoryBtn").disabled = false;
+  }
 }
 
 function showStoryAtIndex(idx) {
@@ -1388,6 +1486,8 @@ async function publishPost() {
     $("feelingPicker").hidden = true;
     $("createPostModal").hidden = true;
     toast("আপনার পোস্ট প্রকাশিত হয়েছে");
+  } catch (err) {
+    toast(dbErrorMsg(err, "পোস্ট প্রকাশ করা যায়নি", "Failed to publish post"));
   } finally {
     $("publishPostBtn").disabled = false;
   }
@@ -1506,6 +1606,7 @@ function renderFeed() {
   if (!box || !me) return;
   const list = Object.values(postsMap)
     .filter(p => {
+      if (blockedMap[p.uid]) return false;
       if (!isAdmin()) {
         if (p.privacy === "onlyme" && p.uid !== me.uid) return false;
         if (p.privacy === "friends" && p.uid !== me.uid && !friendsMap[p.uid]) return false;
@@ -1517,7 +1618,7 @@ function renderFeed() {
     })
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 
-  renderPostsInto(box, list, "এই ফিল্টারে এখনো কোনো পোস্ট নেই। প্রথম পোস্টটি আপনিই করুন!");
+  renderPostsInto(box, list, t("এই ফিল্টারে এখনো কোনো পোস্ট নেই। প্রথম পোস্টটি আপনিই করুন!", "No posts in this filter yet. Create the first post!"));
 }
 
 function renderMyTimeline() {
@@ -1599,12 +1700,11 @@ function renderFriendsView() {
   }).join("");
 
   const others = Object.values(allUsersMap).filter(u => {
-    if (u.uid === me.uid) return false;
+    if (u.uid === me.uid || blockedMap[u.uid]) return false;
     if (!q) return true;
     return (u.name || "").toLowerCase().includes(q)
-      || (u.phone || "").includes(q)
-      || (u.email || "").toLowerCase().includes(q)
-      || String(u.chatId || "").includes(q);
+      || String(u.chatId || "").includes(q)
+      || (isAdmin() && ((u.phone || "").includes(q) || (u.email || "").toLowerCase().includes(q)));
   });
 
   const friends = others.filter(u => friendsMap[u.uid]);
@@ -1644,10 +1744,14 @@ function renderFriendsView() {
 }
 
 async function sendFriendRequest(toUid) {
+  const target = allUsersMap[toUid];
+  if (target?.reqPrivacy === "none" && !isAdmin()) {
+    return toast(t("এই ইউজার ফ্রেন্ড রিকোয়েস্ট গ্রহণ করছেন না", "This user is not accepting friend requests"));
+  }
   await db.ref(`friendRequests/${toUid}/${me.uid}`).set({ from: me.uid, createdAt: SV });
   await db.ref(`sentRequests/${me.uid}/${toUid}`).set(true);
   await createNotification(toUid, "friend_request", `${me.name} আপনাকে ফ্রেন্ড রিকোয়েস্ট পাঠিয়েছেন`);
-  toast("ফ্রেন্ড রিকোয়েস্ট পাঠানো হয়েছে");
+  toast(t("ফ্রেন্ড রিকোয়েস্ট পাঠানো হয়েছে", "Friend request sent"));
 }
 
 async function acceptFriendRequest(fromUid) {
@@ -1801,15 +1905,14 @@ async function searchMessengerUsers() {
   if (!q) return;
 
   const matched = Object.values(allUsersMap).filter(u => {
-    if (u.uid === me.uid) return false;
+    if (u.uid === me.uid || blockedMap[u.uid]) return false;
     return (u.name || "").toLowerCase().includes(q)
-      || (u.phone || "").includes(q)
-      || (u.email || "").toLowerCase().includes(q)
-      || String(u.chatId || "").includes(q);
+      || String(u.chatId || "").includes(q)
+      || (isAdmin() && ((u.phone || "").includes(q) || (u.email || "").toLowerCase().includes(q)));
   }).slice(0, 8);
 
   if (!matched.length) {
-    box.innerHTML = `<div style="padding:8px;font-size:0.82rem;color:var(--text-muted)">কোনো ইউজার পাওয়া যায়নি</div>`;
+    box.innerHTML = `<div style="padding:8px;font-size:0.82rem;color:var(--text-muted)">${t("কোনো ইউজার পাওয়া যায়নি", "No user found")}</div>`;
     return;
   }
   box.innerHTML = matched.map(u => `
@@ -1817,7 +1920,7 @@ async function searchMessengerUsers() {
       ${avatar(u.name, u.uid, "", u.photo)}
       <div class="chat-card-info">
         <b>${esc(u.name)}${userBadgesHtml(u)}</b>
-        <span class="chat-last-msg">${esc(u.phone || u.email || ("#" + u.chatId))}</span>
+        <span class="chat-last-msg">${esc(isAdmin() ? (u.phone || u.email || ("#" + u.chatId)) : (u.work || u.city || ("#" + u.chatId)))}</span>
       </div>
     </div>`).join("");
 }
@@ -1825,7 +1928,13 @@ async function searchMessengerUsers() {
 async function openChat(uid, noteReplyText = "") {
   try {
     const u = allUsersMap[uid] || (await db.ref("users/" + uid).once("value")).val();
-    if (!u) return toast("প্রোফাইল লোড হয়নি");
+    if (!u) return toast(t("প্রোফাইল লোড হয়নি", "Profile failed to load"));
+    if (blockedMap[uid]) return toast(t("আপনি এই ইউজারকে ব্লক করেছেন", "You blocked this user"));
+    const peerBlockedMe = (await db.ref(`blockedUsers/${uid}/${me.uid}`).once("value")).val();
+    if (peerBlockedMe && !isAdmin()) return toast(t("এই ইউজারকে মেসেজ পাঠানো যাবে না", "Cannot message this user"));
+    if (u.msgPrivacy === "friends" && !friendsMap[uid] && !isAdmin()) {
+      return toast(t("শুধুমাত্র বন্ধুরা এই ইউজারকে মেসেজ পাঠাতে পারবেন", "Only friends can message this user"));
+    }
 
     active = u;
     switchView("messenger");
@@ -2029,16 +2138,20 @@ async function sendMessage(customText) {
   if (replyTo) { data.replyTo = replyTo; hideReply(); }
 
   forceScroll = true;
-  const pushed = db.ref("messages/" + key).push();
-  await pushed.set(data);
-  await Promise.all([
-    db.ref(`userChats/${me.uid}/${peer.uid}`).update({ uid: peer.uid, name: peer.name, chatId: peer.chatId, photo: peer.photo || null, lastMessage: text, updatedAt: SV }),
-    db.ref(`userChats/${peer.uid}/${me.uid}`).update({ uid: me.uid, name: me.name, chatId: me.chatId, photo: me.photo || null, lastMessage: text, updatedAt: SV })
-  ]);
-  db.ref(`userChats/${peer.uid}/${me.uid}/unread`).transaction(v => (v || 0) + 1);
+  try {
+    const pushed = db.ref("messages/" + key).push();
+    await pushed.set(data);
+    await Promise.all([
+      db.ref(`userChats/${me.uid}/${peer.uid}`).update({ uid: peer.uid, name: peer.name, chatId: peer.chatId, photo: peer.photo || null, lastMessage: text, updatedAt: SV }),
+      db.ref(`userChats/${peer.uid}/${me.uid}`).update({ uid: me.uid, name: me.name, chatId: me.chatId, photo: me.photo || null, lastMessage: text, updatedAt: SV })
+    ]);
+    db.ref(`userChats/${peer.uid}/${me.uid}/unread`).transaction(v => (v || 0) + 1);
 
-  if (peer.isBot) {
-    simulateDemoReply(peer, text, pushed.key);
+    if (peer.isBot) {
+      simulateDemoReply(peer, text, pushed.key);
+    }
+  } catch (err) {
+    toast(dbErrorMsg(err, "মেসেজ পাঠানো যায়নি", "Failed to send message"));
   }
 }
 
@@ -2098,16 +2211,27 @@ function stopRecording(send) {
     rec.stream.getTracks().forEach(t => t.stop());
     $("recBar").hidden = true;
     if (!send || !recChunks.length || !active) return;
-    const blob = new Blob(recChunks, { type: "audio/webm" });
-    const data = await blobToDataURL(blob);
-    const key = cid(me.uid, active.uid);
-    forceScroll = true;
-    await db.ref("messages/" + key).push().set({
-      senderId: me.uid, receiverId: active.uid, audio: data, type: "voice", createdAt: SV
-    });
-    await db.ref(`userChats/${me.uid}/${active.uid}`).update({
-      uid: active.uid, name: active.name, chatId: active.chatId, lastMessage: "🎤 ভয়েস মেসেজ", updatedAt: SV
-    });
+    const peer = active;
+    try {
+      const blob = new Blob(recChunks, { type: "audio/webm" });
+      const data = await blobToDataURL(blob);
+      const key = cid(me.uid, peer.uid);
+      forceScroll = true;
+      await db.ref("messages/" + key).push().set({
+        senderId: me.uid, receiverId: peer.uid, audio: data, type: "voice", createdAt: SV
+      });
+      await Promise.all([
+        db.ref(`userChats/${me.uid}/${peer.uid}`).update({
+          uid: peer.uid, name: peer.name, chatId: peer.chatId, photo: peer.photo || null, lastMessage: "🎤 ভয়েস মেসেজ", updatedAt: SV
+        }),
+        db.ref(`userChats/${peer.uid}/${me.uid}`).update({
+          uid: me.uid, name: me.name, chatId: me.chatId, photo: me.photo || null, lastMessage: "🎤 ভয়েস মেসেজ", updatedAt: SV
+        })
+      ]);
+      db.ref(`userChats/${peer.uid}/${me.uid}/unread`).transaction(v => (v || 0) + 1);
+    } catch (err) {
+      toast(dbErrorMsg(err, "ভয়েস মেসেজ পাঠানো যায়নি", "Failed to send voice message"));
+    }
   };
   rec.stop();
 }
@@ -2120,6 +2244,11 @@ function openEditProfile() {
   $("pmBio").value = me.bio || "";
   $("pmCity").value = me.city || "";
   $("pmWork").value = me.work || "";
+  if ($("pmEducation")) $("pmEducation").value = me.education || "";
+  if ($("pmRelation")) $("pmRelation").value = me.relation || "";
+  if ($("pmGender")) $("pmGender").value = me.gender || "";
+  if ($("pmBirthday")) $("pmBirthday").value = me.birthday || "";
+  if ($("pmWebsite")) $("pmWebsite").value = me.website || "";
   $("pmId").textContent = "Chat ID: #" + me.chatId;
   setErr("pmErr");
   $("profileModal").hidden = false;
@@ -2130,16 +2259,20 @@ async function saveProfile() {
   const bio = $("pmBio").value.trim();
   const city = $("pmCity").value.trim();
   const work = $("pmWork").value.trim();
-  if (name.length < 2) return setErr("pmErr", "সঠিক নাম লিখুন");
+  const education = $("pmEducation") ? $("pmEducation").value.trim() : "";
+  const relation = $("pmRelation") ? $("pmRelation").value : "";
+  const gender = $("pmGender") ? $("pmGender").value : "";
+  const birthday = $("pmBirthday") ? $("pmBirthday").value : "";
+  const website = $("pmWebsite") ? $("pmWebsite").value.trim() : "";
+  if (name.length < 2) return setErr("pmErr", t("সঠিক নাম লিখুন", "Please enter a valid name"));
   try {
-    const upd = { name, bio, city, work };
+    const upd = { name, bio, city, work, education, relation, gender, birthday, website };
     if (pmPhoto) upd.photo = pmPhoto;
     await db.ref("users/" + me.uid).update(upd);
     me = { ...me, ...upd };
-    rememberAccount(me);
     renderProfileHeaderUI();
     $("profileModal").hidden = true;
-    toast("প্রোফাইল আপডেট হয়েছে");
+    toast(t("প্রোফাইল আপডেট হয়েছে", "Profile updated"));
   } catch (e) {
     setErr("pmErr", e.message);
   }
@@ -2273,11 +2406,10 @@ function runGlobalSearch() {
   if (!q) { panel.hidden = true; return; }
 
   const userHits = Object.values(allUsersMap).filter(u =>
-    u.uid !== me?.uid && (
+    u.uid !== me?.uid && !blockedMap[u.uid] && (
       (u.name || "").toLowerCase().includes(q)
-      || (u.phone || "").includes(q)
-      || (u.email || "").toLowerCase().includes(q)
       || String(u.chatId || "").includes(q)
+      || (isAdmin() && ((u.phone || "").includes(q) || (u.email || "").toLowerCase().includes(q)))
     )
   ).slice(0, 5);
 
@@ -2381,16 +2513,34 @@ function applyLanguage(lang, rerender = true) {
   setText("stLblAccHead", "⚙️ অ্যাকাউন্ট, ভাষা ও প্রাইভেসি", "⚙️ Account, Language & Privacy");
   setText("stLblLangTitle", "ভাষা / Language", "Language / ভাষা");
   setText("stLblLangSub", "অ্যাপের ভাষা পরিবর্তন করুন", "Choose app language");
+  setText("stLblThemeTitle", "অ্যাপ থিম", "App Theme");
+  setText("stLblThemeSub", "পছন্দের রঙ বেছে নিন", "Pick your preferred theme");
+  setText("stLblLockTitle", "প্রোফাইল লক", "Lock Profile");
+  setText("stLblLockSub", "অচেনা লোকজন পোস্ট ও তথ্য দেখবে না", "Hide full details & posts from non-friends");
   setText("stLblActiveTitle", "অ্যাক্টিভ স্ট্যাটাস", "Active Status");
   setText("stLblActiveSub", "সবুজ ডট দিয়ে অনলাইন দেখান", "Show green dot when online");
   setText("stLblPrivTitle", "ডিফল্ট পোস্ট প্রাইভেসি", "Default Post Privacy");
   setText("stLblPrivSub", "নতুন পোস্ট কে দেখবে", "Who sees new posts");
+  setText("stLblMsgPrivTitle", "মেসেজ রিসিভ প্রাইভেসি", "Who Can Message Me");
+  setText("stLblMsgPrivSub", "কে আপনাকে মেসেজ পাঠাতে পারবে", "Control incoming message senders");
+  setText("stLblReqPrivTitle", "ফ্রেন্ড রিকোয়েস্ট প্রাইভেসি", "Friend Requests");
+  setText("stLblReqPrivSub", "কে আপনাকে ফ্রেন্ড রিকোয়েস্ট পাঠাবে", "Control incoming friend requests");
   setText("stEditProfileBtn", "✏️ প্রোফাইল তথ্য ও ছবি এডিট", "✏️ Edit Profile Info & Photo");
-  setText("stLblSecHead", "🔐 পাসওয়ার্ড / পিন পরিবর্তন", "🔐 Change Password / PIN");
-  setPh("stOldPin", "বর্তমান পিন", "Current PIN");
-  setPh("stNewPin", "নতুন পিন (কমপক্ষে ৪)", "New PIN (min 4)");
-  setText("stChangePinBtn", "পিন আপডেট করুন", "Update PIN");
+  setText("stLblBlockHead", "🚫 ব্লক করা ইউজার", "🚫 Blocked Users");
+  setText("stLblSecHead", "🔐 পাসওয়ার্ড পরিবর্তন (কমপক্ষে ৬)", "🔐 Change Password (min 6)");
+  setPh("stOldPin", "বর্তমান পাসওয়ার্ড", "Current password");
+  setPh("stNewPin", "নতুন পাসওয়ার্ড (৬+)", "New password (6+ chars)");
+  setText("stChangePinBtn", "পাসওয়ার্ড আপডেট করুন", "Update Password");
   setText("stLogoutBtn", "🚪 অ্যাকাউন্ট থেকে লগআউট", "🚪 Log Out");
+  setText("pmLblName", "নাম", "Name");
+  setText("pmLblBio", "বায়ো", "Bio");
+  setText("pmLblCity", "শহর / ঠিকানা", "City / Location");
+  setText("pmLblWork", "কাজ / পেশা", "Work / Profession");
+  setText("pmLblEdu", "শিক্ষা প্রতিষ্ঠান", "Education");
+  setText("pmLblRel", "সম্পর্ক", "Relationship");
+  setText("pmLblGender", "লিঙ্গ", "Gender");
+  setText("pmLblBirth", "জন্মতারিখ", "Birthday");
+  setText("pmLblWeb", "ওয়েবসাইট / লিংক", "Website / Link");
   setPh("adminBroadcastInput", "সকল ইউজারকে ঘোষণা পাঠান…", "Broadcast notice to all users…");
   setText("adminBroadcastBtn", "পাঠান", "Send");
   setPh("adminUserSearch", "মেম্বার খুঁজুন (নাম, নম্বর, জিমেইল)…", "Search members (name, phone, Gmail)…");
@@ -2429,7 +2579,7 @@ function initEventListeners() {
     contactMode = "phone";
     $("modePhone").classList.add("active"); $("modeEmail").classList.remove("active");
     $("sContactLabel").textContent = "Phone Number";
-    $("sContact").type = "tel"; $("sContact").placeholder = "e.g. 01712345678";
+    $("sContact").type = "tel"; $("sContact").placeholder = "Enter phone number";
   };
   $("modeEmail").onclick = () => {
     contactMode = "email";
@@ -2445,11 +2595,6 @@ function initEventListeners() {
   });
   $("loginBox").onsubmit = login;
   $("signBox").onsubmit = signup;
-
-  $("savedAccountsList").onclick = e => {
-    const btn = e.target.closest("[data-quick-uid]");
-    if (btn) quickLoginUid(btn.dataset.quickUid);
-  };
 
   $("brandHomeBtn").onclick = () => switchView("feed");
   $("topProfileBtn").onclick = () => switchView("profile");
@@ -2483,6 +2628,23 @@ function initEventListeners() {
     applyLanguage($("stLanguageSelect").value, true);
     toast(appLang === "en" ? "Language changed to English" : "ভাষা বাংলা করা হয়েছে");
   };
+  if ($("stThemeSelect")) {
+    $("stThemeSelect").onchange = () => {
+      const id = $("stThemeSelect").value;
+      applyTheme(id);
+      const found = THEMES.find(x => x.id === id);
+      toast(`${t("থিম", "Theme")}: ${found ? found.name : id}`);
+    };
+  }
+  if ($("stProfileLockToggle")) {
+    $("stProfileLockToggle").onchange = async () => {
+      const locked = $("stProfileLockToggle").checked;
+      await db.ref(`users/${me.uid}/profileLocked`).set(locked);
+      me.profileLocked = locked;
+      renderProfileHeaderUI();
+      toast(locked ? t("প্রোফাইল লক চালু হয়েছে", "Profile locked") : t("প্রোফাইল আনলক হয়েছে", "Profile unlocked"));
+    };
+  }
   $("stOnlineToggle").onchange = async () => {
     const hideOnline = !$("stOnlineToggle").checked;
     await db.ref(`users/${me.uid}/hideOnline`).set(hideOnline);
@@ -2494,17 +2656,33 @@ function initEventListeners() {
     try { localStorage.setItem(DEF_PRIVACY_KEY, $("stDefaultPrivacy").value); } catch (_) {}
     toast(t("ডিফল্ট প্রাইভেসি সংরক্ষিত হয়েছে", "Default privacy saved"));
   };
+  if ($("stMsgPrivacySelect")) {
+    $("stMsgPrivacySelect").onchange = async () => {
+      const val = $("stMsgPrivacySelect").value;
+      await db.ref(`users/${me.uid}/msgPrivacy`).set(val);
+      me.msgPrivacy = val;
+      toast(t("মেসেজ প্রাইভেসি আপডেট হয়েছে", "Message privacy updated"));
+    };
+  }
+  if ($("stReqPrivacySelect")) {
+    $("stReqPrivacySelect").onchange = async () => {
+      const val = $("stReqPrivacySelect").value;
+      await db.ref(`users/${me.uid}/reqPrivacy`).set(val);
+      me.reqPrivacy = val;
+      toast(t("ফ্রেন্ড রিকোয়েস্ট প্রাইভেসি আপডেট হয়েছে", "Friend request privacy updated"));
+    };
+  }
   $("stChangePinBtn").onclick = async () => {
     const oldP = $("stOldPin").value.trim();
     const newP = $("stNewPin").value.trim();
-    if (!oldP || newP.length < 4) return toast(t("সঠিক বর্তমান ও নতুন পিন দিন (কমপক্ষে ৪ অক্ষর)", "Enter valid current & new PIN (min 4 chars)"));
-    if ((await pinHash(oldP)) !== me.pinHash) return toast(t("বর্তমান পিন মেলেনি", "Current PIN did not match"));
+    if (!oldP || newP.length < 6) return toast(t("নতুন পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে", "New password / PIN must be at least 6 characters"));
+    if ((await pinHash(oldP)) !== me.pinHash) return toast(t("বর্তমান পাসওয়ার্ড মেলেনি", "Current password did not match"));
     const nh = await pinHash(newP);
     await db.ref(`users/${me.uid}/pinHash`).set(nh);
     me.pinHash = nh;
     $("stOldPin").value = "";
     $("stNewPin").value = "";
-    toast(t("পাসওয়ার্ড / পিন সফলভাবে পরিবর্তন হয়েছে", "Password / PIN updated successfully"));
+    toast(t("পাসওয়ার্ড সফলভাবে পরিবর্তন হয়েছে", "Password updated successfully"));
   };
   $("stLogoutBtn").onclick = logout;
   $("adminUserSearch").oninput = renderAdminPanel;
@@ -2767,15 +2945,26 @@ function initEventListeners() {
     const file = e.target.files[0];
     e.target.value = "";
     if (!file || !active) return;
-    const compressed = await compressImage(file, 760, 0.74);
-    const key = cid(me.uid, active.uid);
-    forceScroll = true;
-    await db.ref("messages/" + key).push().set({
-      senderId: me.uid, receiverId: active.uid, image: compressed, type: "image", createdAt: SV
-    });
-    await db.ref(`userChats/${me.uid}/${active.uid}`).update({
-      uid: active.uid, name: active.name, chatId: active.chatId, lastMessage: "📷 ছবি পাঠিয়েছেন", updatedAt: SV
-    });
+    const peer = active;
+    try {
+      const compressed = await compressImage(file, 760, 0.74);
+      const key = cid(me.uid, peer.uid);
+      forceScroll = true;
+      await db.ref("messages/" + key).push().set({
+        senderId: me.uid, receiverId: peer.uid, image: compressed, type: "image", createdAt: SV
+      });
+      await Promise.all([
+        db.ref(`userChats/${me.uid}/${peer.uid}`).update({
+          uid: peer.uid, name: peer.name, chatId: peer.chatId, photo: peer.photo || null, lastMessage: "📷 ছবি পাঠিয়েছেন", updatedAt: SV
+        }),
+        db.ref(`userChats/${peer.uid}/${me.uid}`).update({
+          uid: me.uid, name: me.name, chatId: me.chatId, photo: me.photo || null, lastMessage: "📷 ছবি পাঠিয়েছেন", updatedAt: SV
+        })
+      ]);
+      db.ref(`userChats/${peer.uid}/${me.uid}/unread`).transaction(v => (v || 0) + 1);
+    } catch (err) {
+      toast(dbErrorMsg(err, "ছবি পাঠানো যায়নি", "Failed to send image"));
+    }
   };
   $("back").onclick = () => {
     $("convo").hidden = true;
@@ -3017,7 +3206,30 @@ function initEventListeners() {
       const uid = unfriendBtn.dataset.unfriend;
       await db.ref(`friends/${me.uid}/${uid}`).remove();
       await db.ref(`friends/${uid}/${me.uid}`).remove();
-      toast("ফ্রেন্ডলিস্ট থেকে সরানো হয়েছে");
+      toast(t("ফ্রেন্ডলিস্ট থেকে সরানো হয়েছে", "Removed from friends"));
+      return;
+    }
+
+    const blockUserBtn = target.closest("[data-block-user]");
+    if (blockUserBtn) {
+      const uid = blockUserBtn.dataset.blockUser;
+      if (uid === me.uid) return;
+      if (blockedMap[uid]) {
+        await db.ref(`blockedUsers/${me.uid}/${uid}`).remove();
+        toast(t("ইউজারকে আনব্লক করা হয়েছে", "User unblocked"));
+      } else {
+        await db.ref(`blockedUsers/${me.uid}/${uid}`).set(true);
+        await db.ref(`friends/${me.uid}/${uid}`).remove();
+        await db.ref(`friends/${uid}/${me.uid}`).remove();
+        toast(t("ইউজারকে ব্লক করা হয়েছে", "User blocked"));
+      }
+      return;
+    }
+
+    const unblockBtn = target.closest("[data-unblock-user]");
+    if (unblockBtn) {
+      await db.ref(`blockedUsers/${me.uid}/${unblockBtn.dataset.unblockUser}`).remove();
+      toast(t("ইউজারকে আনব্লক করা হয়েছে", "User unblocked"));
       return;
     }
 
@@ -3205,8 +3417,12 @@ function initEventListeners() {
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("./service-worker.js").catch(() => {});
   }
-  await seedCommunityIfNeeded();
-  await renderAuthQuickAccounts();
+  try {
+    localStorage.removeItem("rikuu_saved_accounts_v3");
+    await seedCommunityIfNeeded();
+  } catch (err) {
+    toast(dbErrorMsg(err, "ডাটাবেস সংযোগ করা যায়নি", "Could not connect to database"));
+  }
 
   const uid = localStorage.getItem(SESSION);
   if (!uid || uid === "demo_rakib") {
