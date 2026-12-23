@@ -3,18 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#1877f2">
-<meta name="description" content="Rikuu — মোবাইল ফেসবুক ও মেসেঞ্জার একসাথে">
-<meta property="og:title" content="Rikuu — Social & Messenger">
-<meta property="og:description" content="Rikuu — মোবাইল ফেসবুক ও মেসেঞ্জার একসাথে">
+<meta name="theme-color" content="#0b2a5b">
+<meta name="description" content="UCABOOK — মোবাইল ফেসবুক ও মেসেঞ্জার একসাথে">
+<meta property="og:title" content="UCABOOK — Social & Messenger">
+<meta property="og:description" content="UCABOOK — মোবাইল ফেসবুক ও মেসেঞ্জার একসাথে">
+<meta property="og:image" content="/icons/icon-512.png">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
-<link rel="manifest" href="manifest.json">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="UCABOOK">
+<link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.json">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Bengali:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="styles.css">
-<title>Rikuu — Mobile Social &amp; Messenger</title>
+<title>UCABOOK — Mobile Social &amp; Messenger</title>
 </head>
 <body data-theme="classic">
 
@@ -24,13 +29,18 @@
 
   <!-- ============ MOBILE AUTHENTICATION (ENGLISH) ============ -->
   <section id="auth" class="auth">
+    <div class="auth-bg-layer" aria-hidden="true">
+      <span class="auth-orb orb-1"></span>
+      <span class="auth-orb orb-2"></span>
+      <span class="auth-orb orb-3"></span>
+    </div>
     <div class="auth-card">
-      <div class="mobile-auth-header">
-        <div class="brand-mark">R</div>
-        <div>
-          <h1 class="brand-wordmark">Rikuu</h1>
-          <p class="auth-subtitle">Social &amp; Messenger with Phone or Gmail</p>
+      <div class="mobile-auth-header auth-hero">
+        <div class="auth-logo-ring">
+          <img class="brand-logo-img" src="/assets/aistudio/file_00000000c5188211ad7233ec7dfe4f59_c8aee3b9.png" alt="UCABOOK Logo">
         </div>
+        <h1 class="brand-wordmark auth-wordmark">UCABOOK</h1>
+        <p class="auth-subtitle">Social &amp; Messenger with Phone or Gmail</p>
       </div>
 
       <div class="seg-nav" role="tablist">
@@ -86,8 +96,8 @@
     <!-- COMPACT TOP BAR (48px) -->
     <header id="mainTopbar" class="topbar">
       <button type="button" id="brandHomeBtn" class="brand-btn" aria-label="হোম ফিড">
-        <span class="brand-mark sm">R</span>
-        <span class="brand-wordmark">Rikuu</span>
+        <img class="brand-logo-sm" src="/assets/aistudio/file_00000000c5188211ad7233ec7dfe4f59_c8aee3b9.png" alt="UCABOOK">
+        <span class="brand-wordmark top-wordmark">UCABOOK</span>
       </button>
 
       <div class="topbar-right">
@@ -114,6 +124,21 @@
         <button type="button" id="mobileSearchClose" class="icon-btn sm-close" aria-label="বন্ধ করুন">✕</button>
       </div>
       <div id="globalSearchPanel" class="search-results-list" hidden></div>
+    </div>
+
+    <div id="offlineBanner" class="offline-banner" hidden>
+      <span class="offline-dot"></span>
+      <span id="offlineBannerText">অফলাইন মোড — সংরক্ষিত তথ্য দেখানো হচ্ছে</span>
+    </div>
+
+    <div id="pwaInstallBanner" class="pwa-install-banner" hidden>
+      <img src="/assets/aistudio/file_00000000c5188211ad7233ec7dfe4f59_c8aee3b9.png" alt="" class="pwa-banner-icon">
+      <div class="pwa-banner-copy">
+        <b id="pwaBannerTitle">UCABOOK অ্যাপ ইনস্টল করুন</b>
+        <small id="pwaBannerSub">ফোনে দ্রুত ও ফুলস্ক্রিনে ব্যবহার করুন</small>
+      </div>
+      <button type="button" id="pwaBannerInstallBtn" class="primary sm-btn">ইনস্টল</button>
+      <button type="button" id="pwaBannerCloseBtn" class="icon-btn sm-close" aria-label="বন্ধ করুন">✕</button>
     </div>
 
     <!-- WORKSPACE -->
@@ -576,20 +601,48 @@
         <span class="st-chevron">›</span>
       </button>
 
+      <!-- Install App Card (auto-hidden when already installed as standalone app) -->
+      <section id="pwaInstallCard" class="st-card pwa-st-card" hidden>
+        <div class="pwa-card-row">
+          <img src="/assets/aistudio/file_00000000c5188211ad7233ec7dfe4f59_c8aee3b9.png" alt="UCABOOK" class="pwa-card-icon">
+          <div class="pwa-card-copy">
+            <b id="pwaCardTitle">UCABOOK মোবাইল অ্যাপ</b>
+            <small id="pwaCardSub">হোম স্ক্রিনে যোগ করে নেটিভ অ্যাপের মতো ব্যবহার করুন</small>
+          </div>
+          <button type="button" id="pwaInstallBtn" class="primary sm-btn">ইনস্টল</button>
+        </div>
+      </section>
+
       <!-- Admin Control Center (Only visible for exclusive Admin 01771306867) -->
       <section id="adminPanelSection" class="st-card admin-st-card" hidden>
-        <div class="st-card-head" style="margin-bottom:8px;">
-          <h4>👑 অ্যাডমিন প্যানেল</h4>
-          <span class="admin-role-pill">Verified Admin</span>
-        </div>
-        <button type="button" id="toggleAdminMembersBtn" class="primary full-btn">👥 সকল মেম্বারদের বিস্তারিত দেখুন</button>
-        <div id="adminMembersBody" hidden style="margin-top:12px;">
-          <div id="adminStatsGrid" class="admin-stats-grid"></div>
-          <div class="admin-broadcast-row">
-            <input id="adminBroadcastInput" type="text" maxlength="140" placeholder="সকল ইউজারকে ঘোষণা পাঠান…">
-            <button type="button" id="adminBroadcastBtn" class="primary sm-btn">পাঠান</button>
+        <div class="admin-hero-bar">
+          <div class="admin-hero-left">
+            <img src="/assets/aistudio/file_00000000c5188211ad7233ec7dfe4f59_c8aee3b9.png" alt="" class="admin-crest-sm">
+            <div>
+              <h4 id="adminPanelHeading">UCABOOK অ্যাডমিন</h4>
+              <small id="adminPanelSub">কন্ট্রোল ও মেম্বার ম্যানেজমেন্ট</small>
+            </div>
           </div>
-          <input id="adminUserSearch" class="mobile-inline-search" style="margin-bottom:8px;" type="search" placeholder="মেম্বার খুঁজুন (নাম, নম্বর, জিমেইল)…">
+          <span class="admin-role-pill">👑 Admin</span>
+        </div>
+        <button type="button" id="toggleAdminMembersBtn" class="admin-toggle-btn full-btn">👥 সকল মেম্বারদের বিস্তারিত দেখুন</button>
+        <div id="adminMembersBody" class="admin-members-body" hidden>
+          <div id="adminStatsGrid" class="admin-stats-grid"></div>
+          <div id="adminReportsBox" class="admin-reports-box" hidden></div>
+          <div class="admin-broadcast-card">
+            <div class="admin-mini-label" id="adminBroadcastLabel">📢 সকল মেম্বারকে ঘোষণা</div>
+            <div class="admin-broadcast-row">
+              <input id="adminBroadcastInput" type="text" maxlength="140" placeholder="সকল ইউজারকে ঘোষণা পাঠান…">
+              <button type="button" id="adminBroadcastBtn" class="primary sm-btn">পাঠান</button>
+            </div>
+          </div>
+          <input id="adminUserSearch" class="mobile-inline-search admin-search-input" type="search" placeholder="মেম্বার খুঁজুন (নাম, নম্বর, জিমেইল, আইডি)…">
+          <div id="adminFilterTabs" class="admin-filter-tabs" role="tablist">
+            <button type="button" class="admin-filter-tab active" data-adm-filter="all">সব</button>
+            <button type="button" class="admin-filter-tab" data-adm-filter="online">অ্যাক্টিভ</button>
+            <button type="button" class="admin-filter-tab" data-adm-filter="verified">ভেরিফায়েড</button>
+            <button type="button" class="admin-filter-tab" data-adm-filter="banned">স্থগিত</button>
+          </div>
           <div id="adminUsersList" class="admin-users-list"></div>
         </div>
       </section>
@@ -842,6 +895,16 @@
       <button type="button" id="confirmNoBtn" class="secondary-btn">না</button>
       <button type="button" id="confirmYesBtn" class="danger-btn">হ্যাঁ</button>
     </div>
+  </div>
+</div>
+
+<!-- ============ iOS INSTALL GUIDE MODAL ============ -->
+<div id="iosInstallModal" class="confirm-backdrop" hidden>
+  <div class="confirm-card" role="dialog" aria-modal="true" aria-labelledby="iosInstallTitle">
+    <img src="/assets/aistudio/file_00000000c5188211ad7233ec7dfe4f59_c8aee3b9.png" alt="UCABOOK" class="ios-modal-logo">
+    <h3 id="iosInstallTitle">iPhone / iPad-এ ইনস্টল করুন</h3>
+    <p id="iosInstallSteps">১. Safari-এর নিচে <b>Share (📤)</b> বাটনে চাপ দিন।<br>২. <b>Add to Home Screen</b> সিলেক্ট করুন।</p>
+    <button type="button" id="iosInstallCloseBtn" class="primary full-btn">বুঝেছি</button>
   </div>
 </div>
 

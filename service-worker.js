@@ -1,15 +1,21 @@
-const CACHE = "rikuu-shell-v7";
+const CACHE = "ucabook-shell-v9";
 const FILES = [
   "./",
   "./index.html",
   "./styles.css",
   "./app.js",
-  "./manifest.json"
+  "./manifest.json",
+  "./icons/icon-192.png",
+  "./icons/icon-512.png",
+  "./icons/apple-touch-icon.png",
+  "./icons/favicon-32.png"
 ];
 
 self.addEventListener("install", event => {
   self.skipWaiting();
-  event.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)));
+  event.waitUntil(
+    caches.open(CACHE).then(c => Promise.allSettled(FILES.map(f => c.add(f))))
+  );
 });
 
 self.addEventListener("activate", event => {
@@ -30,6 +36,24 @@ self.addEventListener("fetch", event => {
   const url = new URL(req.url);
   if (url.origin !== location.origin) return;
   if (url.pathname === "/env-config.js") return;
+
+  const isStaticAsset = /\.(png|jpg|jpeg|webp|svg|ico|woff2?)$/i.test(url.pathname);
+  if (isStaticAsset) {
+    event.respondWith(
+      caches.match(req).then(cached => {
+        if (cached) return cached;
+        return fetch(req).then(res => {
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE).then(c => c.put(req, copy));
+          }
+          return res;
+        });
+      })
+    );
+    return;
+  }
+
   event.respondWith(
     fetch(req)
       .then(res => {

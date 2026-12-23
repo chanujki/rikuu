@@ -24,6 +24,10 @@ app.get("/env-config.js", (_req, res) => {
   res.send(`window.__FIREBASE_CONFIG__ = ${JSON.stringify(config)};`);
 });
 
+app.use(express.static(path.join(__dirname, "public"), {
+  maxAge: "7d"
+}));
+
 app.use(express.static(__dirname, {
   extensions: ["html"]
 }));
@@ -36,5 +40,5 @@ app.get("*", (req, res, next) => {
 });
 
 app.listen(PORT, HOST, () => {
-  console.log(`Rikuu static server listening on http://${HOST}:${PORT}`);
+  console.log(`UCABOOK server listening on http://${HOST}:${PORT}`);
 });

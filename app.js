@@ -1,6 +1,6 @@
 "use strict";
 /* ==========================================================================
-   Rikuu Mobile — Social & Messenger App
+   UCABOOK Mobile — Social & Messenger App
    ========================================================================== */
 
 const DEFAULT_FIREBASE_CONFIG = {
@@ -14,7 +14,10 @@ const DEFAULT_FIREBASE_CONFIG = {
 };
 
 const envFb = window.__FIREBASE_CONFIG__ || {};
-const firebaseConfig = envFb.apiKey && envFb.databaseURL ? envFb : DEFAULT_FIREBASE_CONFIG;
+const firebaseConfig = { ...DEFAULT_FIREBASE_CONFIG };
+for (const [k, v] of Object.entries(envFb)) {
+  if (typeof v === "string" && v.trim()) firebaseConfig[k] = v.trim();
+}
 const hasFirebaseConfig = Boolean(
   firebaseConfig.apiKey &&
   firebaseConfig.databaseURL &&
@@ -577,7 +580,9 @@ let feedFilter = "all";
 let active = null;
 let presRef = null, recentRef = null, callWatchRef = null;
 let allUsersMap = {}, presenceMap = {}, friendsMap = {}, reqInMap = {}, reqOutMap = {}, blockedMap = {};
-let postsMap = {}, storiesMap = {}, notesMap = {}, notificationsMap = {}, savedPostsMap = {};
+let postsMap = {}, storiesMap = {}, notesMap = {}, notificationsMap = {}, savedPostsMap = {}, reportsMap = {};
+let adminFilter = "all";
+let deferredInstallPrompt = null;
 let recentList = [], cache = {}, chatSubs = [], appSubs = [];
 let replyTo = null, forceScroll = false, currentPinnedMsg = null;
 let typingOn = false, lastTypingSet = 0, typingTimer = null;
@@ -772,7 +777,7 @@ async function setupNewUserStarterConnections(uid, name, chatId) {
       await db.ref(`friends/${uid}/demo_sadia`).set(true);
       await db.ref(`friends/demo_sadia/${uid}`).set(true);
       const key = cid(uid, "demo_sadia");
-      const greet = `স্বাগতম ${name}! Rikuu-তে আপনার অ্যাকাউন্ট তৈরি হয়েছে। এখানেই ফেসবুক ফিড ও মেসেঞ্জার একসাথে ব্যবহার করতে পারবেন।`;
+      const greet = `স্বাগতম ${name}! UCABOOK-এ আপনার অ্যাকাউন্ট তৈরি হয়েছে। এখানেই ফেসবুক ফিড ও মেসেঞ্জার একসাথে ব্যবহার করতে পারবেন।`;
       await db.ref(`messages/${key}`).push().set({
         senderId: "demo_sadia", receiverId: uid, text: greet, type: "text", createdAt: now
       });
@@ -835,7 +840,10 @@ async function signup(e) {
 
   $("signBtn").disabled = true;
   try {
-    const existing = (await db.ref("contactKeys/" + contactKey).once("value")).val();
+    let existing = (await db.ref("contactKeys/" + contactKey).once("value")).val();
+    if (!existing && contactMode === "phone" && /^\d{8,15}$/.test(phone)) {
+      existing = (await db.ref("phones/" + phone).once("value")).val();
+    }
     if (existing) {
       throw Error(contactMode === "phone"
         ? "An account with this phone number already exists."
@@ -855,7 +863,7 @@ async function signup(e) {
       uid, chatId, name, phone, email,
       authEmail,
       authUid: fbAuthRes.uid || "",
-      bio: "Using Rikuu",
+      bio: "Using UCABOOK",
       city: "", work: "", education: "", relation: "", gender: "", birthday: "", website: "",
       role: adminMatch ? "admin" : "user",
       verified: adminMatch,
@@ -900,7 +908,13 @@ async function login(e) {
     } else if (raw.includes("@")) {
       uid = (await db.ref("contactKeys/" + contactToKey("email", normalizeEmail(raw))).once("value")).val();
     } else {
-      uid = (await db.ref("contactKeys/" + contactToKey("phone", normalizePhone(raw))).once("value")).val();
+      const normPhone = normalizePhone(raw);
+      const pKey = contactToKey("phone", normPhone);
+      uid = (await db.ref("contactKeys/" + pKey).once("value")).val();
+      if (!uid && /^\d{8,15}$/.test(normPhone)) {
+        uid = (await db.ref("phones/" + normPhone).once("value")).val();
+        if (uid) db.ref("contactKeys/" + pKey).set(uid).catch(() => {});
+      }
     }
 
     if (!uid) throw Error("No account found for this phone number, Gmail or ID.");
@@ -1047,6 +1061,13 @@ async function launch() {
     else if (currentView === "friends") renderFriendsView();
     else if (currentView === "userProfile") renderViewedUserProfile();
   });
+
+  if (isAdmin(me)) {
+    listenApp(db.ref("reports"), "value", s => {
+      reportsMap = s.val() || {};
+      if (!$("settingsDrawer").hidden) renderAdminPanel();
+    });
+  }
 
   watchIncomingCalls();
   loadRecent();
@@ -1212,7 +1233,7 @@ function renderViewedUserProfile() {
   $("upCoverImg").src = u.cover || "/src/assets/images/dhaka_skyline_cover_1795959141027.jpg";
   $("upAvatar").innerHTML = avatar(u.name, u.uid, "big", u.photo, online);
   $("upName").innerHTML = `${esc(u.name)}${userBadgesHtml(u)}`;
-  $("upBio").textContent = u.bio || t("Rikuu ব্যবহারকারী", "Rikuu User");
+  $("upBio").textContent = u.bio || t("UCABOOK ব্যবহারকারী", "UCABOOK User");
 
   const uFriendUids = Object.keys(viewedProfileFriends).filter(fid => allUsersMap[fid]);
   const userPostsAll = Object.values(postsMap).filter(p => {
@@ -1365,58 +1386,116 @@ function renderAdminPanel() {
   sec.hidden = false;
   updateToggleAdminMembersBtn();
 
-  const userCount = Object.keys(allUsersMap).length;
+  const allUsers = Object.values(allUsersMap).filter(Boolean);
+  const userCount = allUsers.length;
+  const onlineCount = allUsers.filter(u => Boolean(presenceMap[u.uid]?.online) && !u.hideOnline).length;
   const postCount = Object.keys(postsMap).length;
-  const storyCount = Object.keys(storiesMap).length;
-  const noteCount = Object.values(notesMap).filter(n => Date.now() - (Number(n?.createdAt) || 0) < NOTE_TTL_MS).length;
+  const reportEntries = Object.entries(reportsMap || {}).filter(([, r]) => r);
+  const reportsCount = reportEntries.length;
 
   $("adminStatsGrid").innerHTML = `
     <div class="admin-stat-cell"><b>${userCount}</b><span>${t("ইউজার", "Users")}</span></div>
+    <div class="admin-stat-cell"><b>${onlineCount}</b><span>${t("অ্যাক্টিভ", "Active")}</span></div>
     <div class="admin-stat-cell"><b>${postCount}</b><span>${t("পোস্ট", "Posts")}</span></div>
-    <div class="admin-stat-cell"><b>${storyCount}</b><span>${t("স্টোরি", "Stories")}</span></div>
-    <div class="admin-stat-cell"><b>${noteCount}</b><span>${t("নোটস", "Notes")}</span></div>
+    <div class="admin-stat-cell"><b>${reportsCount}</b><span>${t("রিপোর্ট", "Reports")}</span></div>
   `;
 
-  const q = ($("adminUserSearch")?.value || "").trim().toLowerCase();
-  const members = Object.values(allUsersMap).filter(u => {
-    if (!u || u.uid === me.uid) return false;
-    if (!q) return true;
-    return (u.name || "").toLowerCase().includes(q)
-      || (u.phone || "").includes(q)
-      || (u.email || "").toLowerCase().includes(q)
-      || String(u.chatId || "").includes(q);
+  const reportsBox = $("adminReportsBox");
+  if (reportsBox) {
+    if (reportEntries.length) {
+      reportsBox.hidden = false;
+      const sortedReports = reportEntries.sort((a, b) => (Number(b[1].createdAt) || 0) - (Number(a[1].createdAt) || 0));
+      reportsBox.innerHTML = `
+        <div class="admin-mini-label">🚩 ${t("পেন্ডিং রিপোর্ট", "Pending Reports")} (${sortedReports.length})</div>
+        ${sortedReports.slice(0, 8).map(([rid, r]) => {
+          const reporter = allUsersMap[r.byUid]?.name || t("অজানা ইউজার", "Unknown User");
+          const targetName = allUsersMap[r.targetUid]?.name || t("ইউজার", "User");
+          const isPost = r.type === "post";
+          const title = isPost
+            ? t(`পোস্ট রিপোর্ট: ${targetName}`, `Post Report: ${targetName}`)
+            : t(`প্রোফাইল রিপোর্ট: ${targetName}`, `Profile Report: ${targetName}`);
+          return `
+            <div class="admin-report-item">
+              <div style="min-width:0;flex:1;">
+                <b>${esc(title)}</b>
+                <span style="color:var(--text-muted);">${esc(t("রিপোর্টার:", "By:"))} ${esc(reporter)} · ${esc(timeAgo(r.createdAt))}</span>
+              </div>
+              <div style="display:flex;gap:4px;flex-shrink:0;">
+                ${r.targetUid ? `<button type="button" class="secondary-btn sm-btn" data-open-user="${esc(r.targetUid)}" data-close-st="1">${t("দেখুন", "View")}</button>` : ""}
+                <button type="button" class="danger-outline-btn sm-btn" data-adm-dismiss-report="${esc(rid)}">✕</button>
+              </div>
+            </div>`;
+        }).join("")}
+      `;
+    } else {
+      reportsBox.hidden = true;
+      reportsBox.innerHTML = "";
+    }
+  }
+
+  document.querySelectorAll(".admin-filter-tab").forEach(tab => {
+    tab.classList.toggle("active", tab.dataset.admFilter === adminFilter);
   });
+
+  const q = ($("adminUserSearch")?.value || "").trim().toLowerCase();
+  const members = allUsers
+    .filter(u => {
+      if (u.uid === me.uid) return false;
+      const isOnline = Boolean(presenceMap[u.uid]?.online) && !u.hideOnline;
+      if (adminFilter === "online" && !isOnline) return false;
+      if (adminFilter === "verified" && !isVerified(u)) return false;
+      if (adminFilter === "banned" && !u.banned) return false;
+      if (!q) return true;
+      return (u.name || "").toLowerCase().includes(q)
+        || (u.phone || "").includes(q)
+        || (u.email || "").toLowerCase().includes(q)
+        || String(u.chatId || "").includes(q);
+    })
+    .sort((a, b) => {
+      const aOn = Boolean(presenceMap[a.uid]?.online) && !a.hideOnline ? 1 : 0;
+      const bOn = Boolean(presenceMap[b.uid]?.online) && !b.hideOnline ? 1 : 0;
+      if (aOn !== bOn) return bOn - aOn;
+      return (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0);
+    });
 
   $("adminUsersList").innerHTML = members.length ? members.map(u => {
     const postCnt = Object.values(postsMap).filter(p => p.uid === u.uid).length;
     const isOnline = Boolean(presenceMap[u.uid]?.online) && !u.hideOnline;
+    const statusCls = u.banned ? "banned" : (isOnline ? "online" : "");
+    const statusTxt = u.banned
+      ? t("স্থগিত", "Suspended")
+      : (isOnline ? t("অ্যাক্টিভ", "Active") : t("অফলাইন", "Offline"));
+    const joinedTxt = u.createdAt ? dayLabel(u.createdAt) : t("অজানা", "N/A");
+    const authBadge = u.authUid ? `✓ Auth` : `DB`;
     return `
-    <div class="admin-user-row">
+    <div class="admin-user-row${u.banned ? " is-banned" : ""}">
       <div class="admin-user-top" data-open-user="${esc(u.uid)}" data-close-st="1" style="cursor:pointer;">
         ${avatar(u.name, u.uid, "sm", u.photo, isOnline)}
-        <div>
-          <b>${esc(u.name)}${userBadgesHtml(u)} ${u.banned ? `<span style="color:var(--danger)">(${t("স্থগিত", "Suspended")})</span>` : ""}</b>
-          <small>${u.bio ? esc(u.bio) : t("Rikuu মেম্বার", "Rikuu Member")}</small>
+        <div class="admin-user-head-meta">
+          <b>${esc(u.name)}${userBadgesHtml(u)}</b>
+          <small>${u.bio ? esc(u.bio) : t("UCABOOK মেম্বার", "UCABOOK Member")}</small>
         </div>
+        <span class="admin-status-tag ${statusCls}">${statusTxt}</span>
       </div>
       <div class="admin-member-details">
-        <div>📞 <b>${esc(u.phone || t("নেই", "None"))}</b></div>
-        <div>🆔 <b>#${esc(u.chatId || "-")}</b></div>
+        <div>📞 <b>${esc(u.phone || t("নেই", "None"))}</b>${u.phone ? `<button type="button" class="admin-copy-chip" data-copy-val="${esc(u.phone)}" title="${t("নম্বর কপি", "Copy phone")}">📋</button>` : ""}</div>
+        <div>🆔 <b>#${esc(u.chatId || "-")}</b>${u.chatId ? `<button type="button" class="admin-copy-chip" data-copy-val="${esc(String(u.chatId))}" title="${t("আইডি কপি", "Copy ID")}">📋</button>` : ""}</div>
         <div>✉️ <b>${esc(u.email || t("নেই", "None"))}</b></div>
+        <div>🔐 <b>${authBadge}</b></div>
         <div>📝 <b>${postCnt} ${t("পোস্ট", "posts")}</b></div>
+        <div>📅 <b>${esc(joinedTxt)}</b></div>
         <div>📍 <b>${esc(u.city || t("অজানা", "N/A"))}</b></div>
         <div>💼 <b>${esc(u.work || t("অজানা", "N/A"))}</b></div>
-        <div>🎓 <b>${esc(u.education || t("অজানা", "N/A"))}</b></div>
-        <div>🟢 <b>${isOnline ? t("অ্যাক্টিভ", "Active") : t("অফলাইন", "Offline")}</b></div>
+        <div style="grid-column:1 / -1;">🎓 <b>${esc(u.education || t("অজানা", "N/A"))}</b></div>
       </div>
       <div class="admin-user-btns">
-        <button type="button" data-adm-verify="${esc(u.uid)}">${isVerified(u) ? t("আনভেরিফাই", "Unverify") : t("✓ ভেরিফাই", "✓ Verify")}</button>
-        <button type="button" data-adm-ban="${esc(u.uid)}">${u.banned ? t("আনব্লক", "Unblock") : t("🚫 ব্লক", "🚫 Block")}</button>
-        <button type="button" style="color:var(--danger)" data-adm-del="${esc(u.uid)}">🗑️ ${t("মুছুন", "Delete")}</button>
+        <button type="button" class="adm-btn-verify" data-adm-verify="${esc(u.uid)}">${isVerified(u) ? t("আনভেরিফাই", "Unverify") : t("✓ ভেরিফাই", "✓ Verify")}</button>
+        <button type="button" class="adm-btn-ban" data-adm-ban="${esc(u.uid)}">${u.banned ? t("আনব্লক", "Unblock") : t("🚫 স্থগিত", "🚫 Suspend")}</button>
+        <button type="button" class="adm-btn-del" data-adm-del="${esc(u.uid)}">🗑️ ${t("মুছুন", "Delete")}</button>
       </div>
     </div>`;
   }).join("")
-    : `<div class="muted-sub">${t("অন্য কোনো ইউজার পাওয়া যায়নি।", "No other members found.")}</div>`;
+    : `<div class="muted-sub">${t("এই ফিল্টারে কোনো মেম্বার পাওয়া যায়নি।", "No members found in this filter.")}</div>`;
 }
 
 async function handleAdminAction(action, uid) {
@@ -1948,7 +2027,7 @@ function renderNotifications() {
   }
 
   box.innerHTML = list.map(n => {
-    const u = allUsersMap[n.fromUid] || { name: "Rikuu", uid: n.fromUid || "sys" };
+    const u = allUsersMap[n.fromUid] || { name: "UCABOOK", uid: n.fromUid || "sys" };
     return `
       <button type="button" class="notif-row ${n.read ? "" : "unread"}" data-notif-id="${esc(n.id)}" data-notif-type="${esc(n.type || "")}">
         ${avatar(u.name, u.uid, "", u.photo)}
@@ -2707,9 +2786,37 @@ function applyLanguage(lang, rerender = true) {
   setText("pmLblGender", "লিঙ্গ", "Gender");
   setText("pmLblBirth", "জন্মতারিখ", "Birthday");
   setText("pmLblWeb", "ওয়েবসাইট / লিংক", "Website / Link");
+  setText("adminPanelHeading", "UCABOOK অ্যাডমিন", "UCABOOK Admin");
+  setText("adminPanelSub", "কন্ট্রোল ও মেম্বার ম্যানেজমেন্ট", "Control & Member Management");
+  setText("adminBroadcastLabel", "📢 সকল মেম্বারকে ঘোষণা", "📢 Broadcast to All Members");
   setPh("adminBroadcastInput", "সকল ইউজারকে ঘোষণা পাঠান…", "Broadcast notice to all users…");
   setText("adminBroadcastBtn", "পাঠান", "Send");
-  setPh("adminUserSearch", "মেম্বার খুঁজুন (নাম, নম্বর, জিমেইল)…", "Search members (name, phone, Gmail)…");
+  setPh("adminUserSearch", "মেম্বার খুঁজুন (নাম, নম্বর, জিমেইল, আইডি)…", "Search members (name, phone, Gmail, ID)…");
+  const admFilterLabels = {
+    all: ["সব", "All"],
+    online: ["অ্যাক্টিভ", "Active"],
+    verified: ["ভেরিফায়েড", "Verified"],
+    banned: ["স্থগিত", "Banned"]
+  };
+  document.querySelectorAll(".admin-filter-tab").forEach(tab => {
+    const pair = admFilterLabels[tab.dataset.admFilter];
+    if (pair) tab.textContent = t(pair[0], pair[1]);
+  });
+  setText("offlineBannerText", "অফলাইন মোড — সংরক্ষিত তথ্য দেখানো হচ্ছে", "Offline Mode — showing cached data");
+  setText("pwaBannerTitle", "UCABOOK অ্যাপ ইনস্টল করুন", "Install UCABOOK App");
+  setText("pwaBannerSub", "ফোনে দ্রুত ও ফুলস্ক্রিনে ব্যবহার করুন", "Use fast in fullscreen on your phone");
+  setText("pwaBannerInstallBtn", "ইনস্টল", "Install");
+  setText("pwaCardTitle", "UCABOOK মোবাইল অ্যাপ", "UCABOOK Mobile App");
+  setText("pwaCardSub", "হোম স্ক্রিনে যোগ করে নেটিভ অ্যাপের মতো ব্যবহার করুন", "Add to home screen for a native app experience");
+  setText("pwaInstallBtn", "ইনস্টল", "Install");
+  setText("iosInstallTitle", "iPhone / iPad-এ ইনস্টল করুন", "Install on iPhone / iPad");
+  const iosStepsEl = $("iosInstallSteps");
+  if (iosStepsEl) {
+    iosStepsEl.innerHTML = appLang === "en"
+      ? `1. Tap the <b>Share (📤)</b> button at the bottom of Safari.<br>2. Select <b>Add to Home Screen</b>.`
+      : `১. Safari-এর নিচে <b>Share (📤)</b> বাটনে চাপ দিন।<br>২. <b>Add to Home Screen</b> সিলেক্ট করুন।`;
+  }
+  setText("iosInstallCloseBtn", "বুঝেছি", "Got it");
   if ($("stLanguageSelect")) $("stLanguageSelect").value = appLang;
   updateToggleAdminMembersBtn();
   updateSendBtnIcon();
@@ -2790,6 +2897,15 @@ function initEventListeners() {
     updateToggleAdminMembersBtn();
     if (!body.hidden) renderAdminPanel();
   };
+  const adminFilterTabs = $("adminFilterTabs");
+  if (adminFilterTabs) {
+    adminFilterTabs.addEventListener("click", e => {
+      const btn = e.target.closest(".admin-filter-tab");
+      if (!btn || !btn.dataset.admFilter) return;
+      adminFilter = btn.dataset.admFilter;
+      renderAdminPanel();
+    });
+  }
   $("stLanguageSelect").onchange = () => {
     applyLanguage($("stLanguageSelect").value, true);
     toast(appLang === "en" ? "Language changed to English" : "ভাষা বাংলা করা হয়েছে");
@@ -3392,6 +3508,33 @@ function initEventListeners() {
     }
 
     // Admin actions (Exclusive Admin 01771306867 — no role promotion)
+    const copyChip = target.closest("[data-copy-val]");
+    if (copyChip) {
+      e.stopPropagation();
+      const val = copyChip.dataset.copyVal || "";
+      if (val) {
+        if (navigator.clipboard?.writeText) {
+          navigator.clipboard.writeText(val).catch(() => {});
+        }
+        toast(t(`কপি হয়েছে: ${val}`, `Copied: ${val}`));
+      }
+      return;
+    }
+    const dismissRep = target.closest("[data-adm-dismiss-report]");
+    if (dismissRep && isAdmin()) {
+      const rid = dismissRep.dataset.admDismissReport;
+      const ok = await askConfirm({
+        icon: "🧹",
+        title: t("রিপোর্ট বাতিল করবেন?", "Dismiss report?"),
+        message: t("এই রিপোর্টটি তালিকা থেকে সরিয়ে ফেলা হবে।", "Remove this report from the pending queue?"),
+        yesText: t("হ্যাঁ, সরান", "Yes, Dismiss"),
+        danger: true
+      });
+      if (!ok) return;
+      await db.ref(`reports/${rid}`).remove();
+      toast(t("রিপোর্ট সরানো হয়েছে", "Report dismissed"));
+      return;
+    }
     const admVerify = target.closest("[data-adm-verify]");
     if (admVerify) { await handleAdminAction("verify", admVerify.dataset.admVerify); return; }
     const admBan = target.closest("[data-adm-ban]");
@@ -3670,7 +3813,7 @@ function initEventListeners() {
       const uid = shareToFriend.dataset.shareToFriend;
       const post = postsMap[shareTargetPostId];
       if (post) {
-        const author = allUsersMap[post.uid]?.name || "Rikuu";
+        const author = allUsersMap[post.uid]?.name || "UCABOOK";
         $("shareModal").hidden = true;
         await openChat(uid);
         await sendMessage(`শেয়ার করা পোস্ট (${author}): ${post.text || "ছবি দেখুন"}`);
@@ -3743,11 +3886,95 @@ function initEventListeners() {
   });
 }
 
+/* ================= PWA & CONNECTIVITY ================= */
+function setupPwaAndConnectivity() {
+  const isStandalone = window.matchMedia?.("(display-mode: standalone)").matches || window.navigator.standalone === true;
+  const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent) && !window.MSStream;
+  const banner = $("pwaInstallBanner");
+  const card = $("pwaInstallCard");
+  const offlineBanner = $("offlineBanner");
+  const iosModal = $("iosInstallModal");
+
+  const syncOfflineBanner = () => {
+    if (offlineBanner) offlineBanner.hidden = navigator.onLine;
+  };
+  syncOfflineBanner();
+  window.addEventListener("online", syncOfflineBanner);
+  window.addEventListener("offline", syncOfflineBanner);
+
+  const hideInstallUi = () => {
+    if (banner) banner.hidden = true;
+    if (card) card.hidden = true;
+  };
+
+  const showInstallUi = () => {
+    if (isStandalone) return hideInstallUi();
+    if (card) card.hidden = false;
+    if (banner) {
+      let dismissed = false;
+      try { dismissed = sessionStorage.getItem("ucabook_pwa_banner_dismissed") === "1"; } catch (_) {}
+      banner.hidden = dismissed;
+    }
+  };
+
+  const triggerInstall = async () => {
+    if (deferredInstallPrompt) {
+      try {
+        deferredInstallPrompt.prompt();
+        const choice = await deferredInstallPrompt.userChoice;
+        if (choice && choice.outcome === "accepted") {
+          hideInstallUi();
+          toast(t("UCABOOK অ্যাপ ইনস্টল হচ্ছে!", "Installing UCABOOK app!"));
+        }
+      } catch (_) {}
+      deferredInstallPrompt = null;
+    } else if (isIos && !isStandalone && iosModal) {
+      iosModal.hidden = false;
+    }
+  };
+
+  if (isStandalone) {
+    hideInstallUi();
+  } else if (isIos) {
+    showInstallUi();
+  }
+
+  window.addEventListener("beforeinstallprompt", e => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    showInstallUi();
+  });
+
+  window.addEventListener("appinstalled", () => {
+    deferredInstallPrompt = null;
+    hideInstallUi();
+    toast(t("UCABOOK সফলভাবে ইনস্টল হয়েছে!", "UCABOOK installed successfully!"));
+  });
+
+  if ($("pwaInstallBtn")) $("pwaInstallBtn").onclick = triggerInstall;
+  if ($("pwaBannerInstallBtn")) $("pwaBannerInstallBtn").onclick = triggerInstall;
+  if ($("pwaBannerCloseBtn")) {
+    $("pwaBannerCloseBtn").onclick = () => {
+      if (banner) banner.hidden = true;
+      try { sessionStorage.setItem("ucabook_pwa_banner_dismissed", "1"); } catch (_) {}
+    };
+  }
+  if ($("iosInstallCloseBtn")) {
+    $("iosInstallCloseBtn").onclick = () => { if (iosModal) iosModal.hidden = true; };
+  }
+  if (iosModal) {
+    iosModal.addEventListener("click", e => {
+      if (e.target === iosModal) iosModal.hidden = true;
+    });
+  }
+}
+
 /* ================= BOOTSTRAP ================= */
 (async () => {
   applyTheme(localStorage.getItem(THEME_KEY) || "classic");
   applyLanguage(localStorage.getItem(LANG_KEY) || "bn", false);
   initEventListeners();
+  setupPwaAndConnectivity();
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("./service-worker.js").catch(() => {});
   }
