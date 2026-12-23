@@ -625,10 +625,22 @@
           </div>
           <span class="admin-role-pill">👑 Admin</span>
         </div>
-        <button type="button" id="toggleAdminMembersBtn" class="admin-toggle-btn full-btn">👥 সকল মেম্বারদের বিস্তারিত দেখুন</button>
-        <div id="adminMembersBody" class="admin-members-body" hidden>
+        <div class="admin-top-body">
+          <div class="admin-quick-row">
+            <button type="button" id="quickAllUsersBtn" class="admin-quick-chip">👥 সব ইউজার দেখুন</button>
+            <button type="button" id="quickBannedUsersBtn" class="admin-quick-chip ban-chip">🚫 ব্যান তালিকা</button>
+          </div>
           <div id="adminStatsGrid" class="admin-stats-grid"></div>
-          <div id="adminReportsBox" class="admin-reports-box" hidden></div>
+          <div class="admin-action-pair">
+            <button type="button" id="toggleAdminReportsBtn" class="admin-reports-toggle-btn">
+              <span id="toggleAdminReportsLabel">🚩 অ্যাডমিন রিপোর্ট বক্স</span>
+              <span id="adminReportsCountBadge" class="admin-count-badge" hidden>0</span>
+            </button>
+            <button type="button" id="toggleAdminMembersBtn" class="admin-toggle-btn">👥 সকল মেম্বারদের বিস্তারিত দেখুন</button>
+          </div>
+        </div>
+        <div id="adminReportsBox" class="admin-reports-box" hidden></div>
+        <div id="adminMembersBody" class="admin-members-body" hidden>
           <div class="admin-broadcast-card">
             <div class="admin-mini-label" id="adminBroadcastLabel">📢 সকল মেম্বারকে ঘোষণা</div>
             <div class="admin-broadcast-row">
@@ -905,6 +917,17 @@
     <h3 id="iosInstallTitle">iPhone / iPad-এ ইনস্টল করুন</h3>
     <p id="iosInstallSteps">১. Safari-এর নিচে <b>Share (📤)</b> বাটনে চাপ দিন।<br>২. <b>Add to Home Screen</b> সিলেক্ট করুন।</p>
     <button type="button" id="iosInstallCloseBtn" class="primary full-btn">বুঝেছি</button>
+  </div>
+</div>
+
+<!-- ============ ACCOUNT BANNED LOCK OVERLAY ============ -->
+<div id="bannedOverlay" class="banned-overlay" hidden>
+  <div class="banned-card" role="alertdialog" aria-modal="true" aria-labelledby="bannedTitle">
+    <img src="/assets/aistudio/file_00000000c5188211ad7233ec7dfe4f59_c8aee3b9.png" alt="UCABOOK" class="banned-logo">
+    <div class="banned-icon">🚫</div>
+    <h3 id="bannedTitle">আপনার অ্যাকাউন্ট ব্যান করা হয়েছে</h3>
+    <p id="bannedMessage">নীতিমালা ভঙ্গের কারণে অ্যাডমিন আপনার অ্যাকাউন্টটি স্থায়ী বা সাময়িকভাবে বন্ধ করেছেন। আপনি এই মুহূর্তে UCABOOK ব্যবহার করতে পারবেন না।</p>
+    <button type="button" id="bannedLogoutBtn" class="primary full-btn">লগইন পেজে ফিরে যান</button>
   </div>
 </div>
 

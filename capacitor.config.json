@@ -1,0 +1,12 @@
+{
+  "appId": "com.ucabook.app",
+  "appName": "UCABOOK",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#0b2a5b",
+    "allowMixedContent": false
+  }
+}

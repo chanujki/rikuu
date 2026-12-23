@@ -948,6 +948,12 @@ async function launch() {
   const snap = (await db.ref("users/" + me.uid).once("value")).val();
   if (snap) me = snap;
 
+  // Hard lockout for banned users BEFORE setting presence online
+  if (me.banned && !isAdmin(me)) {
+    showBannedScreen();
+    return;
+  }
+
   // Enforce exclusive always-verified Admin for 01771306867
   if (isAdmin(me)) {
     if (me.role !== "admin" || !me.verified) {
@@ -975,8 +981,7 @@ async function launch() {
         db.ref("users/" + me.uid).update({ role: "admin", verified: true }).catch(() => {});
       }
       if (me.banned && !isAdmin(me)) {
-        toast(t("আপনার অ্যাকাউন্টটি স্থগিত করা হয়েছে", "Your account has been suspended"));
-        logout();
+        showBannedScreen();
         return;
       }
     }
@@ -1072,6 +1077,20 @@ async function launch() {
   watchIncomingCalls();
   loadRecent();
   switchView("feed");
+}
+
+function showBannedScreen(customMsg) {
+  if (presRef) presRef.set({ online: false, lastSeen: SV }).catch(() => {});
+  clearChatSubs();
+  clearAppSubs();
+  if (auth) auth.signOut().catch(() => {});
+  localStorage.removeItem(SESSION);
+  me = null;
+  if ($("settingsDrawer")) $("settingsDrawer").hidden = true;
+  if ($("app")) $("app").hidden = true;
+  if ($("auth")) $("auth").hidden = true;
+  if ($("bannedMessage") && customMsg) $("bannedMessage").textContent = customMsg;
+  if ($("bannedOverlay")) $("bannedOverlay").hidden = false;
 }
 
 function logout() {
@@ -1332,8 +1351,10 @@ function renderViewedUserProfile() {
 }
 
 /* ================= RIGHT-SIDE SETTINGS & ADMIN MENU ================= */
-function openSettingsDrawer() {
-  if ($("adminMembersBody")) $("adminMembersBody").hidden = true;
+function openSettingsDrawer(opts = {}) {
+  const hasReports = isAdmin() && Object.keys(reportsMap || {}).length > 0;
+  if ($("adminMembersBody")) $("adminMembersBody").hidden = !opts.openMembers;
+  if ($("adminReportsBox")) $("adminReportsBox").hidden = !(opts.openReports || hasReports);
   renderSettingsDrawer();
   $("settingsDrawer").hidden = false;
 }
@@ -1345,6 +1366,20 @@ function updateToggleAdminMembersBtn() {
   btn.textContent = body.hidden
     ? t("👥 সকল মেম্বারদের বিস্তারিত দেখুন", "👥 View All Members Details")
     : t("🔼 মেম্বার তালিকা লুকান", "🔼 Hide Members Details");
+}
+
+function updateToggleAdminReportsBtn(count = 0) {
+  const btn = $("toggleAdminReportsBtn");
+  const lbl = $("toggleAdminReportsLabel");
+  const badge = $("adminReportsCountBadge");
+  const box = $("adminReportsBox");
+  if (!btn || !lbl || !badge) return;
+  btn.classList.toggle("has-reports", count > 0);
+  lbl.textContent = box && !box.hidden
+    ? t("🔼 রিপোর্ট বক্স লুকান", "🔼 Hide Reports Box")
+    : t("🚩 অ্যাডমিন রিপোর্ট বক্স", "🚩 Admin Reports Box");
+  badge.hidden = count <= 0;
+  badge.textContent = String(count);
 }
 
 function renderSettingsDrawer() {
@@ -1387,60 +1422,101 @@ function renderAdminPanel() {
   updateToggleAdminMembersBtn();
 
   const allUsers = Object.values(allUsersMap).filter(Boolean);
+  const otherUsers = allUsers.filter(u => u.uid !== me.uid);
   const userCount = allUsers.length;
   const onlineCount = allUsers.filter(u => Boolean(presenceMap[u.uid]?.online) && !u.hideOnline).length;
   const postCount = Object.keys(postsMap).length;
   const reportEntries = Object.entries(reportsMap || {}).filter(([, r]) => r);
   const reportsCount = reportEntries.length;
 
+  const onlineOthersCount = otherUsers.filter(u => Boolean(presenceMap[u.uid]?.online) && !u.hideOnline).length;
+  const verifiedOthersCount = otherUsers.filter(u => isVerified(u)).length;
+  const bannedOthersCount = otherUsers.filter(u => Boolean(u.banned)).length;
+
+  updateToggleAdminReportsBtn(reportsCount);
+
   $("adminStatsGrid").innerHTML = `
-    <div class="admin-stat-cell"><b>${userCount}</b><span>${t("ইউজার", "Users")}</span></div>
-    <div class="admin-stat-cell"><b>${onlineCount}</b><span>${t("অ্যাক্টিভ", "Active")}</span></div>
-    <div class="admin-stat-cell"><b>${postCount}</b><span>${t("পোস্ট", "Posts")}</span></div>
-    <div class="admin-stat-cell"><b>${reportsCount}</b><span>${t("রিপোর্ট", "Reports")}</span></div>
+    <button type="button" class="admin-stat-cell" data-adm-stat="all"><b>${userCount}</b><span>${t("ইউজার", "Users")}</span></button>
+    <button type="button" class="admin-stat-cell" data-adm-stat="online"><b>${onlineCount}</b><span>${t("অ্যাক্টিভ", "Active")}</span></button>
+    <button type="button" class="admin-stat-cell" data-adm-stat="posts"><b>${postCount}</b><span>${t("পোস্ট", "Posts")}</span></button>
+    <button type="button" class="admin-stat-cell${reportsCount > 0 ? " stat-alert" : ""}" data-adm-stat="reports"><b>${reportsCount}</b><span>${t("রিপোর্ট", "Reports")}</span></button>
   `;
 
   const reportsBox = $("adminReportsBox");
   if (reportsBox) {
     if (reportEntries.length) {
-      reportsBox.hidden = false;
       const sortedReports = reportEntries.sort((a, b) => (Number(b[1].createdAt) || 0) - (Number(a[1].createdAt) || 0));
       reportsBox.innerHTML = `
-        <div class="admin-mini-label">🚩 ${t("পেন্ডিং রিপোর্ট", "Pending Reports")} (${sortedReports.length})</div>
-        ${sortedReports.slice(0, 8).map(([rid, r]) => {
+        <div class="admin-reports-head">
+          <div class="admin-mini-label">🚩 ${t("পেন্ডিং রিপোর্ট", "Pending Reports")} (${sortedReports.length})</div>
+          <button type="button" class="danger-outline-btn sm-btn" data-adm-clear-reports="1">${t("সব পরিষ্কার", "Clear All")}</button>
+        </div>
+        ${sortedReports.slice(0, 20).map(([rid, r]) => {
           const reporter = allUsersMap[r.byUid]?.name || t("অজানা ইউজার", "Unknown User");
-          const targetName = allUsersMap[r.targetUid]?.name || t("ইউজার", "User");
+          const targetUser = allUsersMap[r.targetUid];
+          const targetName = targetUser?.name || t("ইউজার", "User");
           const isPost = r.type === "post";
-          const title = isPost
-            ? t(`পোস্ট রিপোর্ট: ${targetName}`, `Post Report: ${targetName}`)
-            : t(`প্রোফাইল রিপোর্ট: ${targetName}`, `Profile Report: ${targetName}`);
+          const reportedPost = isPost && r.targetPostId ? postsMap[r.targetPostId] : null;
+          const postSnippet = isPost
+            ? (reportedPost
+                ? (reportedPost.text ? reportedPost.text.slice(0, 90) : t("📷 ছবির পোস্ট", "📷 Photo post"))
+                : t("পোস্টটি আগেই মুছে ফেলা হয়েছে", "Post was already deleted"))
+            : "";
+          const canSuspend = targetUser && targetUser.uid !== me.uid && !isAdmin(targetUser);
           return `
             <div class="admin-report-item">
-              <div style="min-width:0;flex:1;">
-                <b>${esc(title)}</b>
-                <span style="color:var(--text-muted);">${esc(t("রিপোর্টার:", "By:"))} ${esc(reporter)} · ${esc(timeAgo(r.createdAt))}</span>
+              <div class="admin-report-top">
+                <div style="min-width:0;flex:1;">
+                  <b>${esc(targetName)}</b>
+                  <span style="color:var(--text-muted);">${esc(t("রিপোর্টার:", "By:"))} ${esc(reporter)} · ${esc(timeAgo(r.createdAt))}</span>
+                </div>
+                <span class="admin-report-badge${isPost ? "" : " user-type"}">${isPost ? t("পোস্ট", "Post") : t("প্রোফাইল", "Profile")}</span>
               </div>
-              <div style="display:flex;gap:4px;flex-shrink:0;">
-                ${r.targetUid ? `<button type="button" class="secondary-btn sm-btn" data-open-user="${esc(r.targetUid)}" data-close-st="1">${t("দেখুন", "View")}</button>` : ""}
-                <button type="button" class="danger-outline-btn sm-btn" data-adm-dismiss-report="${esc(rid)}">✕</button>
+              ${isPost ? `<div class="admin-report-snippet">${esc(postSnippet)}</div>` : ""}
+              <div class="admin-report-actions">
+                ${r.targetUid ? `<button type="button" data-open-user="${esc(r.targetUid)}" data-close-st="1">👁️ ${t("দেখুন", "View")}</button>` : ""}
+                ${isPost && reportedPost ? `<button type="button" class="rep-btn-danger" data-adm-del-rep-post="${esc(r.targetPostId)}" data-adm-rep-id="${esc(rid)}">🗑️ ${t("পোস্ট মুছুন", "Del Post")}</button>` : ""}
+                ${canSuspend ? `<button type="button" class="rep-btn-warn" data-adm-ban="${esc(targetUser.uid)}">${targetUser.banned ? `🔓 ${t("আনব্লক", "Unblock")}` : `🚫 ${t("স্থগিত", "Suspend")}`}</button>` : ""}
+                <button type="button" data-adm-dismiss-report="${esc(rid)}">✓ ${t("বাতিল", "Dismiss")}</button>
               </div>
             </div>`;
         }).join("")}
       `;
     } else {
-      reportsBox.hidden = true;
-      reportsBox.innerHTML = "";
+      reportsBox.innerHTML = `
+        <div class="admin-reports-head">
+          <div class="admin-mini-label">🚩 ${t("অ্যাডমিন রিপোর্ট বক্স", "Admin Reports Box")}</div>
+        </div>
+        <div class="admin-reports-empty">
+          <b>✓ ${t("কোনো পেন্ডিং রিপোর্ট নেই", "No Pending Reports")}</b>
+          <span>${t("কেউ পোস্ট বা প্রোফাইল রিপোর্ট করলে তা সরাসরি এখানে দেখা যাবে।", "Any reported post or profile will appear directly here.")}</span>
+        </div>
+      `;
     }
   }
 
+  const filterCounts = {
+    all: otherUsers.length,
+    online: onlineOthersCount,
+    verified: verifiedOthersCount,
+    banned: bannedOthersCount
+  };
+  const admFilterLabels = {
+    all: ["সব", "All"],
+    online: ["অ্যাক্টিভ", "Active"],
+    verified: ["ভেরিফায়েড", "Verified"],
+    banned: ["স্থগিত", "Banned"]
+  };
   document.querySelectorAll(".admin-filter-tab").forEach(tab => {
-    tab.classList.toggle("active", tab.dataset.admFilter === adminFilter);
+    const f = tab.dataset.admFilter;
+    tab.classList.toggle("active", f === adminFilter);
+    const pair = admFilterLabels[f];
+    if (pair) tab.textContent = `${t(pair[0], pair[1])} (${filterCounts[f] ?? 0})`;
   });
 
   const q = ($("adminUserSearch")?.value || "").trim().toLowerCase();
-  const members = allUsers
+  const members = otherUsers
     .filter(u => {
-      if (u.uid === me.uid) return false;
       const isOnline = Boolean(presenceMap[u.uid]?.online) && !u.hideOnline;
       if (adminFilter === "online" && !isOnline) return false;
       if (adminFilter === "verified" && !isVerified(u)) return false;
@@ -1460,11 +1536,12 @@ function renderAdminPanel() {
 
   $("adminUsersList").innerHTML = members.length ? members.map(u => {
     const postCnt = Object.values(postsMap).filter(p => p.uid === u.uid).length;
-    const isOnline = Boolean(presenceMap[u.uid]?.online) && !u.hideOnline;
+    const pres = presenceMap[u.uid];
+    const isOnline = Boolean(pres?.online) && !u.hideOnline;
     const statusCls = u.banned ? "banned" : (isOnline ? "online" : "");
     const statusTxt = u.banned
       ? t("স্থগিত", "Suspended")
-      : (isOnline ? t("অ্যাক্টিভ", "Active") : t("অফলাইন", "Offline"));
+      : (isOnline ? t("অ্যাক্টিভ", "Active") : (pres?.lastSeen ? timeAgo(pres.lastSeen) : t("অফলাইন", "Offline")));
     const joinedTxt = u.createdAt ? dayLabel(u.createdAt) : t("অজানা", "N/A");
     const authBadge = u.authUid ? `✓ Auth` : `DB`;
     return `
@@ -1475,7 +1552,7 @@ function renderAdminPanel() {
           <b>${esc(u.name)}${userBadgesHtml(u)}</b>
           <small>${u.bio ? esc(u.bio) : t("UCABOOK মেম্বার", "UCABOOK Member")}</small>
         </div>
-        <span class="admin-status-tag ${statusCls}">${statusTxt}</span>
+        <span class="admin-status-tag ${statusCls}">${esc(statusTxt)}</span>
       </div>
       <div class="admin-member-details">
         <div>📞 <b>${esc(u.phone || t("নেই", "None"))}</b>${u.phone ? `<button type="button" class="admin-copy-chip" data-copy-val="${esc(u.phone)}" title="${t("নম্বর কপি", "Copy phone")}">📋</button>` : ""}</div>
@@ -1489,8 +1566,9 @@ function renderAdminPanel() {
         <div style="grid-column:1 / -1;">🎓 <b>${esc(u.education || t("অজানা", "N/A"))}</b></div>
       </div>
       <div class="admin-user-btns">
+        <button type="button" data-open-user="${esc(u.uid)}" data-close-st="1">👁️ ${t("অ্যাকাউন্ট", "Account")}</button>
         <button type="button" class="adm-btn-verify" data-adm-verify="${esc(u.uid)}">${isVerified(u) ? t("আনভেরিফাই", "Unverify") : t("✓ ভেরিফাই", "✓ Verify")}</button>
-        <button type="button" class="adm-btn-ban" data-adm-ban="${esc(u.uid)}">${u.banned ? t("আনব্লক", "Unblock") : t("🚫 স্থগিত", "🚫 Suspend")}</button>
+        <button type="button" class="adm-btn-ban" data-adm-ban="${esc(u.uid)}">${u.banned ? `🔓 ${t("আনব্যান", "Unban")}` : `🚫 ${t("ব্যান", "Ban")}`}</button>
         <button type="button" class="adm-btn-del" data-adm-del="${esc(u.uid)}">🗑️ ${t("মুছুন", "Delete")}</button>
       </div>
     </div>`;
@@ -1512,16 +1590,19 @@ async function handleAdminAction(action, uid) {
     const next = !target.banned;
     const ok = await askConfirm({
       icon: next ? "🚫" : "🔓",
-      title: next ? t("ইউজার স্থগিত করবেন?", "Suspend user?") : t("ইউজার আনব্লক করবেন?", "Unblock user?"),
+      title: next ? t("ইউজার ব্যান করবেন?", "Ban user?") : t("ইউজার আনব্যান করবেন?", "Unban user?"),
       message: next
-        ? t(`আপনি কি ${target.name}-কে স্থগিত করতে চান?`, `Suspend ${target.name}'s account?`)
-        : t(`আপনি কি ${target.name}-এর অ্যাকাউন্ট পুনরায় চালু করতে চান?`, `Restore ${target.name}'s account?`),
-      yesText: next ? t("হ্যাঁ, স্থগিত করুন", "Yes, Suspend") : t("হ্যাঁ, চালু করুন", "Yes, Unblock"),
+        ? t(`আপনি কি ${target.name}-কে ব্যান করতে চান? ব্যান করলে সে আর UCABOOK অ্যাপ ব্যবহার করতে পারবে না।`, `Ban ${target.name}? They will be locked out and unable to use UCABOOK.`)
+        : t(`আপনি কি ${target.name}-এর ব্যান তুলে নিতে চান?`, `Lift the ban and restore ${target.name}'s access?`),
+      yesText: next ? t("হ্যাঁ, ব্যান করুন", "Yes, Ban") : t("হ্যাঁ, আনব্যান", "Yes, Unban"),
       danger: next
     });
     if (!ok) return;
     await db.ref(`users/${uid}/banned`).set(next);
-    toast(next ? t(`${target.name}-কে স্থগিত করা হয়েছে`, `${target.name} has been suspended`) : t(`${target.name}-কে আনব্লক করা হয়েছে`, `${target.name} has been unblocked`));
+    if (next) {
+      await db.ref(`presence/${uid}`).set({ online: false, lastSeen: SV }).catch(() => {});
+    }
+    toast(next ? t(`${target.name}-কে ব্যান করা হয়েছে`, `${target.name} has been banned`) : t(`${target.name}-কে আনব্যান করা হয়েছে`, `${target.name} has been unbanned`));
   } else if (action === "delete") {
     const ok = await askConfirm({
       icon: "🗑️",
@@ -2817,8 +2898,14 @@ function applyLanguage(lang, rerender = true) {
       : `১. Safari-এর নিচে <b>Share (📤)</b> বাটনে চাপ দিন।<br>২. <b>Add to Home Screen</b> সিলেক্ট করুন।`;
   }
   setText("iosInstallCloseBtn", "বুঝেছি", "Got it");
+  setText("quickAllUsersBtn", "👥 সব ইউজার দেখুন", "👥 View All Users");
+  setText("quickBannedUsersBtn", "🚫 ব্যান তালিকা", "🚫 Banned List");
+  setText("bannedTitle", "আপনার অ্যাকাউন্ট ব্যান করা হয়েছে", "Your Account Is Banned");
+  setText("bannedMessage", "নীতিমালা ভঙ্গের কারণে অ্যাডমিন আপনার অ্যাকাউন্টটি বন্ধ করেছেন। আপনি এই মুহূর্তে UCABOOK ব্যবহার করতে পারবেন না।", "Your account has been banned by the Admin. You cannot use UCABOOK right now.");
+  setText("bannedLogoutBtn", "লগইন পেজে ফিরে যান", "Back to Log In");
   if ($("stLanguageSelect")) $("stLanguageSelect").value = appLang;
   updateToggleAdminMembersBtn();
+  updateToggleAdminReportsBtn(Object.keys(reportsMap || {}).length);
   updateSendBtnIcon();
 
   // Edit Post modal
@@ -2891,6 +2978,49 @@ function initEventListeners() {
     $("settingsDrawer").hidden = true;
     openEditProfile();
   };
+  const quickAllBtn = $("quickAllUsersBtn");
+  if (quickAllBtn) {
+    quickAllBtn.onclick = () => {
+      if (!isAdmin()) return;
+      adminFilter = "all";
+      const body = $("adminMembersBody");
+      if (body) body.hidden = false;
+      updateToggleAdminMembersBtn();
+      renderAdminPanel();
+      body?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    };
+  }
+  const quickBannedBtn = $("quickBannedUsersBtn");
+  if (quickBannedBtn) {
+    quickBannedBtn.onclick = () => {
+      if (!isAdmin()) return;
+      adminFilter = "banned";
+      const body = $("adminMembersBody");
+      if (body) body.hidden = false;
+      updateToggleAdminMembersBtn();
+      renderAdminPanel();
+      body?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    };
+  }
+  const bannedLogoutBtn = $("bannedLogoutBtn");
+  if (bannedLogoutBtn) {
+    bannedLogoutBtn.onclick = () => {
+      if ($("bannedOverlay")) $("bannedOverlay").hidden = true;
+      localStorage.removeItem(SESSION);
+      location.reload();
+    };
+  }
+  const toggleReportsBtn = $("toggleAdminReportsBtn");
+  if (toggleReportsBtn) {
+    toggleReportsBtn.onclick = () => {
+      if (!isAdmin()) return;
+      const box = $("adminReportsBox");
+      if (!box) return;
+      box.hidden = !box.hidden;
+      updateToggleAdminReportsBtn(Object.keys(reportsMap || {}).length);
+      if (!box.hidden) renderAdminPanel();
+    };
+  }
   $("toggleAdminMembersBtn").onclick = () => {
     const body = $("adminMembersBody");
     body.hidden = !body.hidden;
@@ -3520,6 +3650,57 @@ function initEventListeners() {
       }
       return;
     }
+    const admStatBtn = target.closest("[data-adm-stat]");
+    if (admStatBtn && isAdmin()) {
+      const st = admStatBtn.dataset.admStat;
+      if (st === "reports") {
+        const box = $("adminReportsBox");
+        if (box) box.hidden = false;
+        updateToggleAdminReportsBtn(Object.keys(reportsMap || {}).length);
+        renderAdminPanel();
+      } else if (st === "all" || st === "online") {
+        adminFilter = st;
+        const body = $("adminMembersBody");
+        if (body) body.hidden = false;
+        updateToggleAdminMembersBtn();
+        renderAdminPanel();
+      } else if (st === "posts") {
+        $("settingsDrawer").hidden = true;
+        switchView("feed");
+      }
+      return;
+    }
+    const delRepPost = target.closest("[data-adm-del-rep-post]");
+    if (delRepPost && isAdmin()) {
+      const pid = delRepPost.dataset.admDelRepPost;
+      const rid = delRepPost.dataset.admRepId;
+      const ok = await askConfirm({
+        icon: "🗑️",
+        title: t("রিপোর্ট করা পোস্ট মুছবেন?", "Delete reported post?"),
+        message: t("পোস্টটি স্থায়ীভাবে মুছে ফেলা হবে এবং রিপোর্টটিও সমাধান হিসেবে সরানো হবে।", "The post will be permanently deleted and this report will be resolved."),
+        yesText: t("হ্যাঁ, মুছুন", "Yes, Delete"),
+        danger: true
+      });
+      if (!ok) return;
+      if (pid) await db.ref(`posts/${pid}`).remove();
+      if (rid) await db.ref(`reports/${rid}`).remove();
+      toast(t("পোস্ট মুছে রিপোর্ট সমাধান করা হয়েছে", "Post deleted and report resolved"));
+      return;
+    }
+    const clearAllReps = target.closest("[data-adm-clear-reports]");
+    if (clearAllReps && isAdmin()) {
+      const ok = await askConfirm({
+        icon: "🧹",
+        title: t("সব রিপোর্ট পরিষ্কার করবেন?", "Clear all reports?"),
+        message: t("রিপোর্ট বক্সের সকল পেন্ডিং রিপোর্ট মুছে ফেলা হবে।", "Remove all pending reports from the Admin Reports Box?"),
+        yesText: t("হ্যাঁ, সব সরান", "Yes, Clear All"),
+        danger: true
+      });
+      if (!ok) return;
+      await db.ref("reports").remove();
+      toast(t("সব রিপোর্ট পরিষ্কার করা হয়েছে", "All reports cleared"));
+      return;
+    }
     const dismissRep = target.closest("[data-adm-dismiss-report]");
     if (dismissRep && isAdmin()) {
       const rid = dismissRep.dataset.admDismissReport;
@@ -3825,8 +4006,9 @@ function initEventListeners() {
     const notifRow = target.closest("[data-notif-id]");
     if (notifRow) {
       await db.ref(`notifications/${me.uid}/${notifRow.dataset.notifId}/read`).set(true);
-      const t = notifRow.dataset.notifType;
-      if (t === "friend_request" || t === "friend_accept") switchView("friends");
+      const nType = notifRow.dataset.notifType;
+      if (nType === "report" && isAdmin()) openSettingsDrawer({ openReports: true });
+      else if (nType === "friend_request" || nType === "friend_accept") switchView("friends");
       else switchView("feed");
       return;
     }
@@ -3992,7 +4174,9 @@ function setupPwaAndConnectivity() {
   }
   try {
     const u = (await db.ref("users/" + uid).once("value")).val();
-    if (u && (!u.banned || isAdmin(u))) {
+    if (u && u.banned && !isAdmin(u)) {
+      showBannedScreen();
+    } else if (u) {
       me = u;
       await launch();
     } else {
