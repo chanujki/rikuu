@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: ucabook-apk-${{ github.ref }}
@@ -100,3 +100,42 @@ jobs:
           path: UCABOOK-debug.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish & Replace GitHub Release APK
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: latest
+          APK_FILE: UCABOOK-debug.apk
+        run: |
+          SHORT_SHA="$(echo "${GITHUB_SHA}" | cut -c1-7)"
+          BUILD_TIME="$(date -u '+%Y-%m-%d %H:%M UTC')"
+          NOTES="Auto-built UCABOOK Android APK\n\n- **Commit:** \`${SHORT_SHA}\`\n- **Updated:** ${BUILD_TIME}\n- **Run:** #${GITHUB_RUN_NUMBER}"
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Existing '$RELEASE_TAG' release found — removing old assets..."
+            OLD_ASSETS="$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')"
+            if [ -n "$OLD_ASSETS" ]; then
+              while IFS= read -r asset; do
+                if [ -n "$asset" ]; then
+                  echo "Deleting old asset: $asset"
+                  gh release delete-asset "$RELEASE_TAG" "$asset" --yes
+                fi
+              done <<< "$OLD_ASSETS"
+            fi
+            gh release upload "$RELEASE_TAG" "$APK_FILE" --clobber
+            printf "%b\n" "$NOTES" | gh release edit "$RELEASE_TAG" \
+              --title "UCABOOK Latest Android APK" \
+              --notes-file - \
+              --target "$GITHUB_SHA" \
+              --latest
+          else
+            echo "Creating new '$RELEASE_TAG' release..."
+            printf "%b\n" "$NOTES" | gh release create "$RELEASE_TAG" "$APK_FILE" \
+              --title "UCABOOK Latest Android APK" \
+              --notes-file - \
+              --target "$GITHUB_SHA" \
+              --latest
+          fi
+
+          echo "Release updated successfully with fresh $APK_FILE."

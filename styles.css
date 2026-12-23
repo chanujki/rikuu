@@ -2645,6 +2645,64 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   white-space: nowrap;
 }
 
+.top-admin-btn {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #fde047, #f59e0b);
+  border: 1.5px solid rgba(11, 42, 91, 0.35);
+  box-shadow: 0 3px 10px rgba(245, 158, 11, 0.35);
+  font-size: 0.95rem;
+  flex-shrink: 0;
+  transition: transform 0.14s ease;
+}
+
+.top-admin-btn:active {
+  transform: scale(0.92);
+}
+
+.top-admin-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: #e11d48;
+  color: #fff;
+  border: 1.5px solid var(--panel);
+  font-size: 0.62rem;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.prof-admin-shortcut-btn {
+  margin-top: 8px;
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #061530 0%, #0b2a5b 65%, #1d4ed8 100%);
+  border: 1.5px solid rgba(250, 204, 21, 0.75);
+  color: #fef08a;
+  font-size: 0.86rem;
+  font-weight: 800;
+  box-shadow: 0 6px 16px rgba(11, 42, 91, 0.25);
+  transition: transform 0.14s ease;
+}
+
+.prof-admin-shortcut-btn:active {
+  transform: scale(0.98);
+}
+
 .admin-top-body {
   padding: 12px 12px 0;
 }

@@ -1070,6 +1070,7 @@ async function launch() {
   if (isAdmin(me)) {
     listenApp(db.ref("reports"), "value", s => {
       reportsMap = s.val() || {};
+      updateToggleAdminReportsBtn(Object.keys(reportsMap).length);
       if (!$("settingsDrawer").hidden) renderAdminPanel();
     });
   }
@@ -1170,6 +1171,10 @@ function updateBadges() {
 /* ================= MY PROFILE HEADER & MINI-GRID ================= */
 function renderProfileHeaderUI() {
   if (!me) return;
+  const adminActive = isAdmin(me);
+  if ($("topAdminBtn")) $("topAdminBtn").hidden = !adminActive;
+  if ($("profAdminBtn")) $("profAdminBtn").hidden = !adminActive;
+  if (adminActive) updateToggleAdminReportsBtn(Object.keys(reportsMap || {}).length);
   $("topAvatar").innerHTML = avatar(me.name, me.uid, "sm", me.photo);
   $("composerAvatar").innerHTML = avatar(me.name, me.uid, "", me.photo);
   $("myCoverImg").src = me.cover || "/src/assets/images/dhaka_skyline_cover_1795959141027.jpg";
@@ -1369,6 +1374,11 @@ function updateToggleAdminMembersBtn() {
 }
 
 function updateToggleAdminReportsBtn(count = 0) {
+  const topBadge = $("topAdminBadge");
+  if (topBadge) {
+    topBadge.hidden = !isAdmin() || count <= 0;
+    topBadge.textContent = String(count);
+  }
   const btn = $("toggleAdminReportsBtn");
   const lbl = $("toggleAdminReportsLabel");
   const badge = $("adminReportsCountBadge");
@@ -2900,6 +2910,7 @@ function applyLanguage(lang, rerender = true) {
   setText("iosInstallCloseBtn", "বুঝেছি", "Got it");
   setText("quickAllUsersBtn", "👥 সব ইউজার দেখুন", "👥 View All Users");
   setText("quickBannedUsersBtn", "🚫 ব্যান তালিকা", "🚫 Banned List");
+  setText("profAdminBtn", "👑 অ্যাডমিন কন্ট্রোল প্যানেল খুলুন", "👑 Open Admin Control Panel");
   setText("bannedTitle", "আপনার অ্যাকাউন্ট ব্যান করা হয়েছে", "Your Account Is Banned");
   setText("bannedMessage", "নীতিমালা ভঙ্গের কারণে অ্যাডমিন আপনার অ্যাকাউন্টটি বন্ধ করেছেন। আপনি এই মুহূর্তে UCABOOK ব্যবহার করতে পারবেন না।", "Your account has been banned by the Admin. You cannot use UCABOOK right now.");
   setText("bannedLogoutBtn", "লগইন পেজে ফিরে যান", "Back to Log In");
@@ -2958,6 +2969,14 @@ function initEventListeners() {
 
   $("brandHomeBtn").onclick = () => switchView("feed");
   $("topProfileBtn").onclick = () => switchView("profile");
+  const openAdminShortcut = () => {
+    if (!isAdmin()) return toast(t("শুধুমাত্র অ্যাডমিন (01771306867) এটি ব্যবহার করতে পারবেন", "Only Admin (01771306867) can access this"));
+    openSettingsDrawer({ openReports: Object.keys(reportsMap || {}).length > 0 });
+    const sec = $("adminPanelSection");
+    if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  if ($("topAdminBtn")) $("topAdminBtn").onclick = openAdminShortcut;
+  if ($("profAdminBtn")) $("profAdminBtn").onclick = openAdminShortcut;
   $("themeCycleBtn").onclick = cycleTheme;
   $("settingsMenuBtn").onclick = openSettingsDrawer;
   $("upBackBtn").onclick = () => switchView("feed");
